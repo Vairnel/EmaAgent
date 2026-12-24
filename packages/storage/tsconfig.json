@@ -1,13 +1,10 @@
 ﻿{
-    "extends":  "../../tsconfig.base.json",
-    "compilerOptions":  {
-                            "rootDir":  "src",
-                            "outDir":  "dist"
-                        },
-    "include":  [
-                    "src/*.ts",
-                    "src/database",
-                    "src/repos",
-                    "src/search"
-                ]
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": [
+    "src"
+  ]
 }

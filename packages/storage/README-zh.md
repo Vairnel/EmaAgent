@@ -1,104 +1,78 @@
 # Storage
 
-[English](./README.md)
+[English](README.md)
 
-这个包打开应用使用的 SQLite 数据库, 并通过 Repository 读写表中的记录. 宿主提供路径, 执行迁移, 再把对应的连接交给 Repository.
+`@ema-agent/storage` 是 EmaAgent 的 SQLite 持久化包, 基于 `better-sqlite3` 和 `drizzle-orm` 实现. 它负责数据库连接管理, 编号 SQL 迁移, 升级前备份工具, Drizzle 表结构定义以及纯单表仓库 (Repository).
 
-## 打开数据库
+本包没有任何内部工作区依赖. 整个仓库的 SQL 语句都收口在这里; 跨表一致性校验和级联删除由上层业务 store 在 `db.transaction(...)` 里显式完成. 运行要求 Node >= 22.
+
+## 使用方式
+
+打开 `Database` 后先检查是否有待执行的迁移; 对已有文件库升级前先做备份, 再同步执行迁移, 迁移提交后再清理旧备份.
 
 ```ts
-import { Database, SessionsRepo } from '@ema-agent/storage';
+import {
+  createPreMigrationBackup,
+  Database,
+  LLMModelsRepo,
+  LLMProvidersRepo,
+  prunePreMigrationBackups,
+} from '@ema-agent/storage';
 
-const database = new Database({ path: dataDatabasePath, kind: 'data' });
-try {
-  await database.migrate(preMigrationDirectory);
-  const sessions = new SessionsRepo(database.sqlite);
-  const session = sessions.findById(sessionId);
-} finally {
-  database.close();
+const db = new Database({ kind: 'profile', path: profileDbPath });
+
+const pending = db.pendingMigrations();
+if (pending && pending.fromVersion > 0) {
+  // 备份失败时直接中断启动, 不要在没有退路的情况下继续迁移.
+  await createPreMigrationBackup(db, {
+    directory: backupDir,
+    fromVersion: pending.fromVersion,
+    toVersion: pending.toVersion,
+    onWarn,
+  });
 }
+
+db.migrate();
+
+if (pending && pending.fromVersion > 0) {
+  await prunePreMigrationBackups(backupDir, 'profile', onWarn);
+}
+
+const providers = new LLMProvidersRepo(db);
+const models = new LLMModelsRepo(db);
+
+db.transaction(() => {
+  models.deleteByProvider('custom-1');
+  providers.deleteByProvider('custom-1');
+});
+
+db.close();
 ```
 
-打开文件前先创建父目录, 使用仓储前等待 `migrate()` 完成. Profile, Data, Narrative 和内存库统一使用这个异步入口. 已有 Profile 或 Data 文件升级时自动先备份, 新安装, 已是最新和内存库不生成副本. 可选目录参数只指定副本保存位置; 未指定时放在数据库旁的 `pre-migration/` 中. 每次调用都检查数据库保存的版本, 跳过已经应用的 SQL. `close()` 可以重复调用.
+## 当前表结构与仓库
 
-| Kind | 常用位置 | 保存内容 |
-| --- | --- | --- |
-| `profile` | `~/.ema-agent/profile.db` | Provider, 模型及绑定, 设置, 角色和资源信息, Skills, MCP 配置和市场缓存 |
-| `data` | `~/.ema-agent/data/data.db` | Session, Turn, Message, Task, Goal, 子 Agent 和 Run, 工具执行, 后台命令, 附件和语音记录, 用量, Memory 任务及提取结果 |
-| `narrative` | `~/.ema-agent/narrative/narrative.db` | 三个固定周目的剧情块, 实体, 关系及向量 |
+| 数据库 | 表名 | 仓库类 | 主键与约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `profile` | `llm_providers` | `LLMProvidersRepo` | `(provider_id, protocol)`; 部分唯一索引 `idx_llm_providers_one_active` (`WHERE is_active = 1`) | 非激活行保留该协议下的 URL 与参数; `setActiveProtocol` 在事务内先清除旧激活标记再激活目标行 |
+| `profile` | `llm_models` | `LLMModelsRepo` | `(provider_id, id)`; `context_window > 0`, `source IN ('manual', 'remote')` | 只持久化手填/编辑过的模型和用户开启的远端模型; 布尔能力列覆盖 `tools`, `image`, `audio`, `video`, `thinking`, `temperature` |
+| `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | 单独存储每个供应商的 OAuth 访问与刷新凭证 |
 
-这些路径由宿主约定, 不是 `Database` 自行选择. 附件正文, 音频, 角色资源和正式 Memory 正文保存在文件中, Repository 记录查找和管理它们需要的路径, 索引及状态.
+## 核心约定
 
-文件连接启用 WAL, 外键, 5 秒 busy timeout 和 `synchronous = NORMAL`. NORMAL 模式下, 断电可能丢失最近尚未同步的已提交事务. data 连接要求 FTS5, 并注册检索触发器使用的正文提取和分词函数.
+- **SQLite PRAGMA 与只读安全**: 可写连接开启 `journal_mode = WAL` 和 `synchronous = NORMAL`; `readonly: true` 连接跳过这两项, 避免只读打开非 WAL 文件 (如独立备份文件) 时触发 `SQLITE_READONLY`. 所有连接统一设置 `foreign_keys = OFF`, `busy_timeout = 5000`, `cache_size = -20000` (约 20 MB), `temp_store = MEMORY`; 非内存文件库额外开启 `mmap_size = 268435456` (256 MB 虚拟映射).
+- **不使用 SQL 外键**: 所有表故意不写 `FOREIGN KEY` / `REFERENCES ... ON DELETE CASCADE`. 跨表依赖和级联删除统一在业务 store 的 `db.transaction(...)` 中显式执行.
+- **显式字段查询与内部时间戳**: 所有仓库禁止裸 `.select()`, 必须显式列举业务需要的字段并省略只留给 SQL 的 `created_at` / `updated_at`. 所有写方法内部用 `Date.now()` 自动填充时间戳 (`upsert` 更新时保留原 `created_at`).
+- **分页边界**: `profile` 中的小规模配置表直接返回全量列表, 不强加分页; 后续加入 `data` 和 `narrative` 的持续增长表必须做受限分页查询 (追加型表优先用游标 + `limit`).
+- **同步编号迁移**: `migrations/<kind>/` 下的 SQL 文件遵循 `<version>_<name>.sql` (约定 4 位补零如 `0001_initial.sql`, 代码按第一个 `_` 切出整数版本, 无位数上限). `db.migrate()` 同步按单文件单事务执行并更新 `PRAGMA user_version`, 拒绝降级, 跳号, 重复版本号与非法文件名.
+- **迁移与备份解耦**: `db.migrate()` 本身不碰任何备份文件. `createPreMigrationBackup()` 通过 SQLite 在线备份写入 `.tmp` 文件并切为 `journal_mode = DELETE` 单文件后原子重命名; `prunePreMigrationBackups()` 只在 `db.migrate()` 成功提交后调用, 保留最新 3 份且绝不删目录内用户自放的文件.
+- **构建产物自带迁移文件**: `build` 脚本会在编译后将 `migrations/` 复制到 `dist/migrations/`, 确保编译和打包产物都能从 `dist/engine/` 同级找到 SQL 文件.
 
-## 文件位置
+## 本地验证
 
-`@ema-agent/storage/dataPaths` 是独立的 Node 路径计算入口. 导入它不会打开 SQLite 或创建文件. Server 提供当前数据目录, `dataResourceDir`, `sessionResourceDir` 和 `turnResourceDir` 供写入, 读取, 备份与清理使用同一套位置规则.
-
-会话资源位于该目录下的 `attachments/<sessionId>/{images,pasted}/`, `audio/<sessionId>/<turnId>/`, `web-fetch/<sessionId>/`, `tool-results/<sessionId>/`, `background-processes/<sessionId>/<processId>/` 和 `scratchpad/<sessionId>/<turnId>/`. 子代理使用所属 Session 的资源目录, 身份与历史仍保存在数据库. 备份暂存使用 `.backup-temp/`, 不属于 Session 资源.
-
-业务写入时按需创建目录. Server 删除 Session 时清理各类资源, 启动时回收导入中断留下的孤儿目录. 不在原地迁移旧的 Session 优先布局. 重置前应把现有数据完整保存在当前数据目录之外; 通过 Session 归档将支持的记录和文件恢复到当前布局.
-
-## 读写及所属关系
-
-Repository 使用 SQL 参数绑定和明确的行类型. 许多行保留 `session_id` 这样的 SQL 字段名及 null, 业务 Store 再转换成对外类型. 从包根入口导入 Repository 和共享行类型.
-
-外键, 唯一索引和所属关系触发器会拒绝错误关联. 方法需要同时修改多个关联记录且约定全部成功或全部失败时, 使用事务. 这是数据库内的保证, 不代表其他包写入的文件也能一起回滚.
-
-- `ProvidersRepo.save()` 在事务内替换 Provider 的能力和协议配置. 删除能力会级联删除对应模型. `ProviderModelsRepo.save()` 更新模型信息时保留已有启用选择, 启停由 `setEnabled()` 修改.
-- `SettingsRepo.read()` 区分缺失, 有效值和损坏的 JSON. `setMany()` 在开始事务前先序列化全部值.
-- `CharacterLive2dModelRepo` 为每个模型保存独立的情绪和动作映射 JSON, 两列在同一条 UPDATE 中保存. 原生模型文件仍保存在角色目录.
-- Task, 工具执行和后台进程按保存的版本或当前状态更新. 迟到的旧结果不能覆盖较新的执行.
-- `createSqliteIdBatches()` 去重 ID, 再结合连接的参数限制, 预留参数和包内批次上限拆分查询.
-
-## 历史与检索
-
-`MessagesRepo.listPage()` 加载完整消息. 消息目录用 `listHeadersPage()`, 展开某条正文时用 `findById()`. 分页使用 `(createdAt, id)` 游标, 不使用消息序号. 顺序以各方法声明为准.
-
-发给模型的有效历史从最新保存的摘要开始. 查询沿摘要覆盖关系找到原始截止位置, 再追加后面的消息, 不改写保存的原消息. 主 Session 历史有读取上限, 子 Agent 使用自己的历史查询和限制.
-
-普通消息由 SQLite 触发器维护检索索引. 中文优先使用原生 Jieba 依赖分词, 不可用时使用按字符和单词拆分的实现. FTS 查询将词作为字面值引用后用 OR 连接. 标题及后备正文查询会转义 LIKE 通配符, 不把用户文字当成 SQL 模式.
-
-`SessionsRepo.fork()` 复制选定的对话记录并替换 ID, 不复制附件文件或索引. 消息块仍可能引用源 Session 的文件, 删除源文件后这些引用可能失效. 用户流程见 [Session](../session/README-zh.md).
-
-## 子 Agent, 任务和文件记录
-
-`subagents` 保存稳定身份, `subagent_runs` 保存一次执行. 首次身份和 Run 由调用方在同一事务中插入. 后续执行通过 `SubagentRunsRepo.startRun()` 在内部事务中创建并更新身份. 唯一索引限制同一身份最多一个 running Run, 完成时也只更新对应的 running Run.
-
-fork 前缀消息的 `run_id` 为 null, 保留原始生成来源. 子 Agent 自己的 Assistant 消息从所属 Run 查询来源. 身份列表, Run 历史和消息分页分别读取, 打开列表不需要加载全部正文及执行结果.
-
-`MemoryRepo` 在 data 数据库保存提取和整理任务. 领取任务, 完成任务以及标记明确消费的提取结果使用 SQL 事务. 正式文件由 [Memory](../memory/README-zh.md) 更新.
-
-`speech_outputs` 以 `audio_id` 为主键, 同一个 Turn 和角色允许多条录音. 每条记录保存路径和 `audio_status`: `generating`, `ready`, `deleting` 或 `failed`. 大小和时长未知时为 null, 表约束要求 `ready` 时两者都已确定. Speech 在创建文件前插入记录, `AudioStore.saveCompletedAudio()` 在一个事务内保存段表和 `ready`. `SpeechSegmentsRepo` 在 `speech_output_segments` 保存提交给 TTS 的文本和 PCM 时间; 删除音频记录会级联删除段表. Repo 只接收连接. Summary 查询只返回标量元数据, 不加载音频字节和段正文. 附件记录同样指向单独管理的文件.
-
-`SessionBackupReader` 在一个同步事务的回调中提供可迭代记录, 必须在回调内消费. `SessionBackupRestorer` 按依赖顺序插入, 检查外键, 清除不可用的项目及源 Session 引用. 归档校验, ID 替换和文件放置见 [Backup](../backup/README-zh.md).
-
-## 数据迁移
-
-Profile 与 Data 分别通过各自的 `001_initial.sql` 独立初始化. Data 的 `002_speechSegments.sql` 以 AudioID 主键重建音频记录, 增加生命周期状态和段表, 将已有 WAV 原路径保留为 ready 记录, 不凭空补出分段时间. Profile 直接预置国内站 `siliconflow-cn` 和 `moonshotai-cn` 及同名目录 ID, 同时预置 DeepSeek 的 LLM 和 Vision 能力. 凭据, 模型和绑定在初始化后配置. Data 初始化不读取 Profile.
-
-应用的 `0.1.0` 等版本号不决定数据库版本. 每份编号 SQL 与其 `user_version` 更新处于同一事务. 已执行的版本会跳过, 失败只回滚本文件的 SQL 和版本更新. 编号缺失或数据库版本比当前 SQL 更新时直接报错. 标有 `-- ema:migration foreign_keys=off` 的迁移在事务外临时关闭外键, 提交前检查关联关系.
-
-已有 Profile 或 Data 文件需要升级时, `migrate(directory?)` 先通过 SQLite 备份接口复制已提交内容, 包括 WAL 数据和原 rowid, 等副本完成后才执行第一份待迁移 SQL. 备份失败就停止升级; SQL 失败保留副本并跳过旧副本清理. 新安装, 已是最新, 内存库和被拒绝的降级不生成副本. 正式发布后的数据库升级应追加连续编号文件, 不再修改已经应用的基线.
-
-Server 把副本放在 `<profile>/pre-migration/`. 文件名包含数据库种类, 起止版本, UTC 时间及唯一后缀, 如 `profile.v1-to-v2.<time>.<id>.db`. 先写入 `.db.tmp`, 完成后将副本设为 DELETE 日志模式并关闭, 再改为正式文件名, 正式副本可作为单个 SQLite 文件打开. 本库全部待迁移 SQL 成功后, 保留最新 3 份副本并清理属于本库的未完成临时文件, 不删除其他种类数据库或无关文件. 清理失败会报告原因, 不把已经提交的升级判为失败.
-
-恢复暂由人工完成. 先关闭应用和迁移 CLI, 另存当前完整应用数据目录. 将当前数据库及其 WAL/SHM 文件一起移到别处, 再把选中的副本复制到对应数据库位置, 不把原 WAL/SHM 文件混入恢复后的目录. 再用已正确处理问题迁移的应用版本启动. 恢复会丢弃副本生成后的数据库写入, 不恢复附件, 音频, 角色资源或 Memory 文件. 当前没有自动恢复, 跨库协调恢复或新增记录合并.
-
-空库和旧版 Narrative 库从 `003_narrativeSchema.sql` 开始, 由这份 SQL 重建剧情表. `004_narrativeData.sql` 在一个事务里分批导入随应用发放的剧情数据. 导入失败时数据库停在版本 3, 下次启动重试导入. 检索流程见 [Narrative](../narrative/README-zh.md).
-
-`build` 会把 SQL 复制到 `dist/migrations`, 正式发布不能只带编译后的 JavaScript.
-
-可选迁移 CLI 与宿主一样读取 `EMA_PROFILE_DIR`, 未设置时使用 `~/.ema-agent`, 打开 `<profile>/profile.db` 和 `<profile>/data/data.db`, 使用同样的迁移前副本流程. `--data-dir <directory>` 改变后者; 选择其他目录时, Data 副本放到该目录的 `pre-migration/`, 避免与 Profile 默认 Data 的副本混在一起. 即使 `--status` 也会创建目录和打开数据库, 但不迁移或生成副本. 使用 CLI 前应关闭应用并确认目标.
-
-## 阅读和验证
-
-从 `database/database.ts` 与 `database/migrationsRunner.ts` 开始, 再看 `repos/profile`, `repos/data` 或 `repos/narrative` 下的对应 Repository. 具体何时保存由对应业务包说明, `search/` 包含消息索引和查询准备.
-
-```bash
-pnpm --filter @ema-agent/storage test
-pnpm --filter @ema-agent/storage typecheck
+```sh
 pnpm --filter @ema-agent/storage build
+pnpm --filter @ema-agent/storage typecheck
+pnpm --filter @ema-agent/storage test
 ```
 
-测试使用临时或内存数据库, 检查迁移, 所属关系, 分页, 检索, 状态更新及关联记录恢复.
+测试全部使用内存库和临时目录文件库, 不会触碰真实用户数据.
