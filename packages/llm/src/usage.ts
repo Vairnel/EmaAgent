@@ -1,4 +1,9 @@
-/** 一次请求的累计 Token 用量. 缓存读取和写入数量已包含在 inputTokens 中. */
+import type { LLMErrorCode } from './errors.js';
+
+/** Execution outcome of one model call, tracked separately from LLMStopReason. */
+export type LLMCallStatus = 'completed' | 'failed' | 'cancelled';
+
+/** Cumulative token counts for one request. Cache read and write counts are subsets of inputTokens. */
 export interface LLMTokenUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
@@ -6,48 +11,45 @@ export interface LLMTokenUsage {
   readonly cacheWriteInputTokens?: number;
 }
 
-export interface ProviderUsageInput {
+/** Full usage and outcome detail delivered to LLMRequest.onUsage once a model call terminates. */
+export interface LLMUsageDetail {
+  readonly status: LLMCallStatus;
+  readonly usage?: LLMTokenUsage;
+  readonly startedAt: number;
+  readonly durationMs: number;
+  readonly errorCode?: LLMErrorCode;
+}
+
+export function createLLMTokenUsage(counts: {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cacheReadInputTokens?: number | null;
   readonly cacheWriteInputTokens?: number | null;
-}
-
-export function createLLMTokenUsage(input: ProviderUsageInput): LLMTokenUsage {
-  const cacheReadInputTokens = optionalNonNegative(input.cacheReadInputTokens);
-  const cacheWriteInputTokens = optionalNonNegative(input.cacheWriteInputTokens);
+}): LLMTokenUsage {
+  const cacheReadInputTokens = optionalNonNegative(counts.cacheReadInputTokens);
+  const cacheWriteInputTokens = optionalNonNegative(counts.cacheWriteInputTokens);
   return {
-    inputTokens: nonNegative(input.inputTokens),
-    outputTokens: nonNegative(input.outputTokens),
+    inputTokens: nonNegative(counts.inputTokens),
+    outputTokens: nonNegative(counts.outputTokens),
     ...(cacheReadInputTokens !== undefined ? { cacheReadInputTokens } : {}),
     ...(cacheWriteInputTokens !== undefined ? { cacheWriteInputTokens } : {}),
   };
 }
 
 /**
- * 返回当前已知累计用量, 以及相对上次记录新增的用量.
- * 供应商重复或回退计数时保留已记录的最大值, 避免重复累计或出现负增量.
+ * Merges a newly reported cumulative usage frame into the known total and returns the non-negative delta.
+ * Keeping the maximum prevents double-counting or negative deltas when a model API repeats or lowers counts.
  */
-export function updateLLMCallUsage(
+export function mergeLLMTokenUsage(
   current: LLMTokenUsage,
   reported: LLMTokenUsage,
 ): { usage: LLMTokenUsage; delta: LLMTokenUsage } {
-  const inputTokens = Math.max(
-    nonNegative(current.inputTokens),
-    nonNegative(reported.inputTokens),
-  );
-  const outputTokens = Math.max(
-    nonNegative(current.outputTokens),
-    nonNegative(reported.outputTokens),
-  );
-  const cacheReadInputTokens = maxOptional(
-    current.cacheReadInputTokens,
-    reported.cacheReadInputTokens,
-  );
-  const cacheWriteInputTokens = maxOptional(
-    current.cacheWriteInputTokens,
-    reported.cacheWriteInputTokens,
-  );
+  const currentInput = nonNegative(current.inputTokens);
+  const currentOutput = nonNegative(current.outputTokens);
+  const inputTokens = Math.max(currentInput, nonNegative(reported.inputTokens));
+  const outputTokens = Math.max(currentOutput, nonNegative(reported.outputTokens));
+  const cacheReadInputTokens = maxOptional(current.cacheReadInputTokens, reported.cacheReadInputTokens);
+  const cacheWriteInputTokens = maxOptional(current.cacheWriteInputTokens, reported.cacheWriteInputTokens);
 
   return {
     usage: {
@@ -57,8 +59,8 @@ export function updateLLMCallUsage(
       ...(cacheWriteInputTokens !== undefined ? { cacheWriteInputTokens } : {}),
     },
     delta: {
-      inputTokens: inputTokens - nonNegative(current.inputTokens),
-      outputTokens: outputTokens - nonNegative(current.outputTokens),
+      inputTokens: inputTokens - currentInput,
+      outputTokens: outputTokens - currentOutput,
       ...(cacheReadInputTokens !== undefined
         ? { cacheReadInputTokens: cacheReadInputTokens - nonNegative(current.cacheReadInputTokens ?? 0) }
         : {}),

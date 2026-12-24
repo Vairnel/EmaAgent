@@ -18,7 +18,7 @@ Within the authorized task, the following are mandatory acceptance criteria for 
 - Explain non-obvious parameter and return meanings, including units, reserved versus used capacity, thresholds versus hard limits, and the meaning of zero, null, undefined, true, or false.
 - Document asynchronous completion boundaries. Distinguish accepted, queued, written, synchronized, and closed. For relevant third-party events or flags, state what they indicate and what they do not guarantee.
 - Comment ordering constraints, paired resource operations, cancellation, cleanup, and concurrency-sensitive failure handling. Explain why an error is ignored, retried, or fatal; do not leave the reader to infer this from a catch block.
-- Put each explanation beside the declaration or branch it governs. Use plain language and concrete objects. Required explanations are not optional just because a later guideline discourages redundant comments.
+- Put each explanation beside the declaration or branch it governs. Use plain everyday language and concrete objects, explaining why something is done, why the order cannot change, and what breaks if it does. Avoid abstract jargon or bureaucratic labels that force the reader to decode the meaning. Required explanations are not optional just because a later guideline discourages redundant comments.
 - Do not add filler comments that restate syntax or obvious names. Both clear naming and necessary semantic comments are required.
 
 ### Review clarity before delivery
@@ -45,6 +45,7 @@ Use plain language. State who reads or saves what, when an operation stops, and 
 - Explain the current behavior, problem, scope, and expected result before editing.
 - Inspect Git status, diffs, or recent commits only when the user explicitly asks. Preserve the user's and other agents' uncommitted changes.
 - Prefer `rg` for file searches and `apply_patch` for text edits. Do not stage, commit, create tags, push, reset, or perform destructive cleanup without explicit authorization.
+- Keep pure directory moves and filename renames in separate commits from logic or comment changes so `git log --follow` preserves file history.
 - Do not read or modify a real user's database as a substitute for testing. Confirm the target and scope before operating on existing data. Use temporary directories or in-memory databases for tests.
 - Read the relevant module README before changing a package. Check its claims against the implementation when they affect the task.
 
@@ -52,7 +53,9 @@ Use plain language. State who reads or saves what, when an operation stops, and 
 
 - Handle one main business boundary per batch. Once a refactor is agreed, update all real callers and tests to the final meaning. Do not keep unused old entry points, duplicate writes, or compatibility code only for disposable development databases.
 - Every field and interface needs a clear meaning, producer, and real consumer. Test-only use is not a reason to keep it. Discuss uncertain or unused public fields with the user before removing them.
-- Express known fields with explicit types, interfaces, or SQL columns. Do not hide fixed business fields in generic JSON, `opts`, `this.opts`, `meta`, `metaJson`, or `Record<string, unknown>`. Represent genuinely open external protocols according to their actual shape.
+- Express known fields with explicit types, interfaces, or SQL columns. Do not hide fixed business fields in generic JSON, `opts`, `this.opts`, `deps`, `this.deps`, `meta`, `metaJson`, or `Record<string, unknown>`. Represent genuinely open external protocols according to their actual shape.
+- Parameter and configuration naming across TypeScript packages: use `Config` for static connection or persistent configuration (such as `LLMConfig`, not legacy `Connection` or `Cfg`), `Request` for external API or model requests, and full `Options` (never `opts`, `deps`, or `params`) for optional behavior switches or multi-argument constructor bags. Pass 1 to 3 constructor dependencies as direct arguments; when more than 3 are needed, accept a `<Class>Options` object and destructure into named private fields rather than storing `this.opts` or `this.deps`.
+- Keep all SQL statements inside `@ema-agent/storage` repository modules; business package stores must only call `@ema-agent/storage` repository methods and transaction wrappers. Do not declare SQL `FOREIGN KEY` / `REFERENCES ... ON DELETE CASCADE` constraints; perform cross-table integrity checks and cascading deletes explicitly inside business store transactions.
 - Group files by related responsibilities, not line counts or a uniform template. A complete business implementation may be long. Do not scatter small files that have no independent purpose.
 - Do not add a Facade, Manager, Service, Port, registry, `common`, or `utils` for an imagined second implementation. Judge existing names by their actual use rather than renaming them mechanically.
 - Frontend code reading backend facts should use shared business types or inferred route types. Do not duplicate equivalent fields, state machines, settings, or shared limits. Network requests go through `api/**`; Tauri IPC goes through named entry points.
@@ -73,15 +76,19 @@ Use plain language. State who reads or saves what, when an operation stops, and 
 ## Code style and frontend work
 
 - TypeScript packages using NodeNext retain `.js` suffixes on relative imports. Put ordinary imports at the top. Explain dynamic imports where platform or startup requirements make them necessary.
-- Use camelCase for new filenames and PascalCase for types and main components. Put tests in the module's `tests/` directory.
-- Keep LLM, TTS, and STT uppercase in identifiers, not Llm, Tts, or Stt. Entirely lowercase identifiers such as `llm`, `tts`, and `stt` are fine. Vision and Rerank do not need all capitals.
-- Do not compress several steps onto one line. Keep TSX props and conditional rendering readable. Allow at most one level of ternary expressions; use if/else or switch for more complex choices.
-- Read one or two comparable components before writing frontend code. Reuse `@ema-agent/ui` components when they support the required interaction instead of recreating them with native elements.
+- Naming rules across the repository:
+  - Package names, directories, TypeScript/JavaScript files, and Vue (`.vue`) files use `kebab-case` (for example, `packages/builtin-tools`, `turn-executor.ts`, `chat-input.vue`).
+  - Rust (`.rs`) files use `snake_case` (for example, `child_process.rs`, `app_lifecycle.rs`) so modules follow Rust defaults without `#[path = "..."]`.
+  - Types, interfaces, classes, structs, and enums use `PascalCase`. Keep `LLM`, `TTS`, and `STT` uppercase in identifiers (for example, `LLMClient`), not `Llm`, `Tts`, or `Stt`. Entirely lowercase identifiers such as `llm`, `tts`, and `stt` are fine; `Vision` and `Rerank` do not need all capitals.
+  - TypeScript variables, functions, methods, and fields use `camelCase`. Rust variables, functions, methods, and fields use `snake_case`. Fixed constants use `UPPER_SNAKE_CASE`.
+- Put each package's source files in `src/` and tests in `tests/` (separate from `package.json`, `README.md`, and `dist/`).
+- Do not compress several steps onto one line. Keep template/UI props and conditional rendering readable. Allow at most one level of ternary expressions; use if/else or switch for more complex choices.
+- The desktop frontend is being rewritten in Vue on this refactor branch (stack details to be finalized before frontend rewrite). Read one or two comparable components before writing frontend code. Reuse `@ema-agent/ui` components when they support the required interaction instead of recreating them with native elements.
 - Treat loading, failure feedback, keyboard focus, scrolling, and transitions as product behavior. When adding an animated interaction, handle both entering and leaving states.
 
 ## Repository commands and build behavior
 
-This is a pnpm 9 workspace using Turbo, with business packages under `src/*` and applications under `apps/*`. Development requires Node 22 or newer and Rust 1.90 or newer. Release builds use the exact Node version recorded in `apps/desktop/release-config.json`.
+This is a pnpm 9 workspace using Turbo, with applications under `apps/*` and business packages under `packages/*` (each package separating `src/`, `tests/`, and `dist/`; this refactor branch is migrating from the legacy flat `src/*` layout). Development requires Node 22 or newer and Rust 1.90 or newer. Release builds use the exact Node version recorded in `apps/desktop/release-config.json`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -112,7 +119,7 @@ Turbo defaults to four concurrent package tasks for builds and type checks. The 
 ### Language and punctuation
 
 - Write `README.md` in English and place Chinese documentation in a sibling `README-zh.md`. Link the two. Write `AGENTS.md` and `CLAUDE.md` entirely in English.
-- Code comments may be written in Chinese or English. Use ASCII (English half-width) punctuation in repository-authored documentation, comments, prompts, error messages, and explanatory text, including Chinese prose.
+- Write all code comments, error messages, and internal technical explanations in English (the primary language of the codebase). Use ASCII (English half-width) punctuation in all repository-authored documentation, comments, prompts, error messages, and explanatory text, including Chinese prose in `README-zh.md` and `CHANGELOG-zh.md`.
 - Do not use these rules to rewrite user input, user-supplied character or Skill text, third-party content, literal test fixtures, regex characters, or external protocol data.
 - Call one conversation execution a Turn. Do not introduce a "root Turn". Distinguish the main Agent and subagents by their actual execution relationship.
 
@@ -152,7 +159,11 @@ Apply the [priority requirements](#highest-priority-naming-and-comments) above. 
 
 - Match verification to risk. Check database results for storage, requests and responses for APIs, real processes for process boundaries, and actual pages for frontend interaction and layout.
 - Type checking does not replace runtime verification. Creating an installer does not replace installing and using it.
-- Reuse meaningful existing tests. Add tests for behavior or regressions that need them, not to mirror the implementation or justify a documentation-only change. Do not generate large test suites for reversible, low-impact edits.
+- Testing scope and file discipline:
+  - Focus tests on failure handling, error classification, protocol or cross-layer contracts, transactions, cancellation, concurrency, and state transitions — things that cause real regressions when broken.
+  - Keep simple math, formatting, or field-validation checks compact (one table-driven `it` or a few dozen lines inside an existing test file) rather than splitting them into separate files.
+  - Do not write smoke tests (such as checking an export exists), TypeScript-already-checked cases, or implementation-mirroring tests that assert private helper calls instead of observable inputs and outputs.
+  - Group tests by risk topic, not one-to-one with source files: very small packages may need no test file at all, small packages 1-2 files, and core complex packages (`llm`, `storage`, `tools`, `turn`, `memory`) 3-5 focused files.
 - Test with temporary directories or in-memory databases. Explain configuration requirements and possible costs before testing real models or paid network calls.
 - Rebuild and restart the native desktop after changing native windows or Tauri behavior. Frontend HMR does not update running Rust code. Do not report an old running process as verification of new native behavior.
 - Visual hierarchy, animation, and interaction feedback are product behavior, not decoration to postpone indefinitely.

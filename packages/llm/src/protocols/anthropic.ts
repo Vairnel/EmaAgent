@@ -1,151 +1,184 @@
 import Anthropic from '@anthropic-ai/sdk';
 import {
-  LLMStreamProtocolError,
-  LLMToolArgumentsParseError,
-  normalizeLLMProviderError,
-  throwIfAborted,
-  throwIfAbortError,
+  LLMIncompleteStreamError,
+  LLMToolArgumentsError,
+  normalizeLLMError,
+  rethrowIfAborted,
 } from '../errors.js';
-import type {
-  ContentPart,
-  ToolResultBlock,
-  ToolResultContentPart,
-  UserBlock,
-} from '../message.js';
-import type {
-  AssistantBlock,
-  LLMConnection,
-  LLMGenerationSource,
-  LLMRequest,
-  LLMStopReason,
-  LLMStreamEvent,
-  LLMThinking,
-  LLMThinkingEffort,
-  LLMTokenUsage,
-  LLMTool,
-  Message,
+import {
+  isSameModelIdentity,
+  type AssistantBlock,
+  type ContentPart,
+  type LLMConfig,
+  type LLMProtocol,
+  type LLMRequest,
+  type LLMStopReason,
+  type LLMStream,
+  type LLMStreamEvent,
+  type LLMTool,
+  type Message,
+  type SystemMessage,
+  type ThinkingMode,
+  type ToolResultBlock,
+  type ToolResultContentPart,
+  type UserBlock,
 } from '../types.js';
-import { createLLMTokenUsage } from '../usage.js';
+import { createLLMTokenUsage, type LLMTokenUsage } from '../usage.js';
 
-/** 仅向生成签名的同一供应商, 模型和协议回传思考状态. */
-function shouldReplayAnthropicThinking(
-  generatedBy: LLMGenerationSource | undefined,
-  providerId: string,
-  modelId: string,
-): boolean {
-  return generatedBy?.protocol === 'anthropic-llm'
-    && generatedBy.providerId === providerId
-    && generatedBy.modelId === modelId;
-}
+type AnthropicConfig = LLMConfig<Extract<LLMProtocol, { type: 'anthropic' }>>;
+type ActiveThinkingEffort = Exclude<ThinkingMode, 'auto' | 'off'>;
 
-// 当前实现使用 budget_tokens 格式, 预算至少为 1024, 且必须小于 max_tokens.
+const INTERLEAVED_THINKING_BETA = 'interleaved-thinking-2025-05-14';
+/** Anthropic API 2026-10-21 removed temperature/top_p/top_k and returns HTTP 400 if temperature is sent. */
+const ANTHROPIC_TEMPERATURE_REMOVED_VERSION = '2026-10-21';
+// Legacy Claude thinking budgets require at least 1024 tokens and strictly less than max_tokens.
 const MIN_THINKING_BUDGET_TOKENS = 1_024;
-const DEFAULT_THINKING_BUDGET_TOKENS = 8_000;
-// 本项目将强度换算为预算的取值, 不表示与其他供应商的同名档位等效.
-const EFFORT_BUDGET_TOKENS: Record<LLMThinkingEffort, number> = {
+const LEGACY_EFFORT_BUDGET_TOKENS: Record<ActiveThinkingEffort, number> = {
   low: 2_000,
   medium: 8_000,
   high: 16_000,
+  xhigh: 24_000,
   max: 32_000,
 };
 
 /**
- * 优先使用显式 budgetTokens, 其次按 effort 换算, 都没有时使用默认预算.
- * 预算限制在 1024 到 max_tokens - 1, 输出上限无法容纳最小预算时拒绝请求.
+ * Legacy Claude 3.7 through 4.6 models expect explicit thinking.budget_tokens.
+ * Claude 4.7+, Claude 5+, and Anthropic-compatible endpoints such as DeepSeek use adaptive thinking + output_config.effort.
  */
-export function buildAnthropicThinking(
-  thinking: LLMThinking | undefined,
-  maxOutputTokens: number,
-): { type: 'enabled'; budget_tokens: number } | undefined {
-  if (thinking?.enabled !== true) return undefined;
-  if (maxOutputTokens <= MIN_THINKING_BUDGET_TOKENS) {
-    throw new TypeError(
-      `thinking 需要 maxOutputTokens > ${MIN_THINKING_BUDGET_TOKENS}（当前 ${maxOutputTokens}）`,
-    );
+export function usesLegacyAnthropicThinkingBudget(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  if (lower.includes('claude-3-7') || lower.includes('claude-3.7')) {
+    return true;
   }
-  const desired = thinking.budgetTokens
-    ?? (thinking.effort ? EFFORT_BUDGET_TOKENS[thinking.effort] : DEFAULT_THINKING_BUDGET_TOKENS);
-  return {
-    type: 'enabled',
-    budget_tokens: Math.max(
-      MIN_THINKING_BUDGET_TOKENS,
-      Math.min(desired, maxOutputTokens - 1),
-    ),
-  };
+  const match = lower.match(/claude-(?:(?:sonnet|opus|haiku)-)?4(?:[.-](\d+))?(?:-|$)/);
+  if (!match) return false;
+  const secondSegment = match[1];
+  // No minor version or an 8-digit release date (such as claude-sonnet-4-20250514) indicates Claude 4.0.
+  if (!secondSegment || secondSegment.length >= 6) return true;
+  return Number(secondSegment) <= 6;
 }
 
-export function createAnthropicProtocol(
-  connection: LLMConnection,
-  modelId: string,
-): (request: LLMRequest) => AsyncIterable<LLMStreamEvent> {
-  const client = createAnthropicClient(connection);
-  return (request) => streamAnthropic(client, connection.providerId, modelId, request);
+/** Older Anthropic API versions (such as 2023-06-01) accept temperature; 2026-10-21 and newer reject it with HTTP 400. */
+export function supportsAnthropicTemperature(apiVersion: string): boolean {
+  return apiVersion < ANTHROPIC_TEMPERATURE_REMOVED_VERSION;
 }
 
-function createAnthropicClient(connection: LLMConnection): Anthropic {
-  return new Anthropic({
-    apiKey: connection.apiKey ?? '',
-    baseURL: connection.baseUrl,
+export function createAnthropicProtocol(config: AnthropicConfig): LLMStream {
+  const client = new Anthropic({
+    apiKey: config.apiKey ?? '',
+    baseURL: config.protocol.baseUrl,
+    defaultHeaders: {
+      'anthropic-version': config.protocol.apiVersion,
+      ...config.headers,
+    },
     maxRetries: 0,
   });
+
+  return (request) => streamAnthropic(client, config, request);
 }
 
-function buildAnthropicBody(
-  providerId: string,
-  modelId: string,
+/** Exported for protocol request-shape tests. */
+export function buildAnthropicBody(
+  config: AnthropicConfig,
   request: LLMRequest,
-): Anthropic.Messages.MessageCreateParamsNonStreaming {
+): Record<string, unknown> {
   if (request.maxOutputTokens === undefined) {
-    throw new TypeError('anthropic-llm requires maxOutputTokens');
+    throw new TypeError('anthropic protocol requires maxOutputTokens');
   }
-  const { system, messages } = toAnthropicMessages(request.messages, providerId, modelId);
+
+  const { system, messages } = toAnthropicMessages(
+    request.system,
+    request.messages,
+    config,
+    config.protocol.promptCaching,
+  );
   const tools = request.toolChoice === 'none'
     ? undefined
     : request.tools?.map(toAnthropicTool);
-  const thinkingEnabled = request.thinking?.enabled === true;
-  const thinking = buildAnthropicThinking(request.thinking, request.maxOutputTokens);
-  return {
-    model: modelId,
+
+  const thinkingMode = config.thinkingMode ?? 'auto';
+  const thinkingActive = thinkingMode !== 'auto' && thinkingMode !== 'off';
+  const body: Record<string, unknown> = {
+    model: config.modelId,
     messages,
     max_tokens: request.maxOutputTokens,
-    temperature: thinkingEnabled ? 1 : request.temperature,
     ...(system ? { system } : {}),
-    ...(tools?.length
-      ? { tools, tool_choice: toAnthropicToolChoice(request.toolChoice) }
-      : {}),
-    ...(thinking ? { thinking } : {}),
+    ...(tools?.length ? { tools, tool_choice: toAnthropicToolChoice(request.toolChoice) } : {}),
   };
+
+  if (supportsAnthropicTemperature(config.protocol.apiVersion)) {
+    // Legacy Anthropic API versions require temperature: 1 while thinking is enabled.
+    if (thinkingActive) {
+      body.temperature = 1;
+    } else if (request.temperature !== undefined) {
+      body.temperature = request.temperature;
+    }
+  }
+
+  if (thinkingMode === 'off') {
+    body.thinking = { type: 'disabled' };
+  } else if (thinkingActive) {
+    if (usesLegacyAnthropicThinkingBudget(config.modelId)) {
+      if (request.maxOutputTokens <= MIN_THINKING_BUDGET_TOKENS) {
+        throw new TypeError(
+          `Legacy Anthropic thinking requires maxOutputTokens > ${MIN_THINKING_BUDGET_TOKENS} (received ${request.maxOutputTokens})`,
+        );
+      }
+      const desired = LEGACY_EFFORT_BUDGET_TOKENS[thinkingMode];
+      body.thinking = {
+        type: 'enabled',
+        budget_tokens: Math.max(
+          MIN_THINKING_BUDGET_TOKENS,
+          Math.min(desired, request.maxOutputTokens - 1),
+        ),
+      };
+    } else {
+      body.thinking = { type: 'adaptive' };
+      body.output_config = { effort: thinkingMode };
+    }
+  }
+
+  return config.extraBody ? { ...body, ...config.extraBody } : body;
 }
 
 async function* streamAnthropic(
   client: Anthropic,
-  providerId: string,
-  modelId: string,
+  config: AnthropicConfig,
   request: LLMRequest,
 ): AsyncIterable<LLMStreamEvent> {
-  const body = buildAnthropicBody(providerId, modelId, request);
-  const thinkingEnabled = request.thinking?.enabled === true;
+  const body = buildAnthropicBody(config, request);
+  const thinkingMode = config.thinkingMode ?? 'auto';
+  const thinkingActive = thinkingMode !== 'auto' && thinkingMode !== 'off';
+
   let stream: AsyncIterable<Anthropic.MessageStreamEvent>;
   try {
-    stream = client.messages.stream(body, {
-      signal: request.signal,
-      headers: thinkingEnabled
-        ? { 'anthropic-beta': 'interleaved-thinking-2025-05-14' }
-        : undefined,
-    });
+    stream = client.messages.stream(
+      body as unknown as Anthropic.Messages.MessageStreamParams,
+      {
+        signal: request.signal,
+        headers: thinkingActive ? mergeAnthropicBetaHeader(config.headers) : undefined,
+      },
+    );
   } catch (error) {
-    throwIfAbortError(error, request.signal);
-    throw normalizeLLMProviderError(error);
+    rethrowIfAborted(error, request.signal);
+    throw normalizeLLMError(error);
   }
 
-  const toolBlocks = new Map<number, { id: string; name: string; argsJson: string }>();
+  const toolBlocks = new Map<number, { toolCallId: string; toolName: string; argsJson: string }>();
   const thinkingSignatures = new Map<number, string>();
   let uncachedInputTokens = 0;
   let outputTokens = 0;
   let cacheReadInputTokens: number | null | undefined;
   let cacheWriteInputTokens: number | null | undefined;
-  let stopReason: LLMStopReason = 'end_turn';
+  let stopReason: LLMStopReason = 'stop';
   let receivedMessageStop = false;
+
+  const currentUsage = (): LLMTokenUsage => createAnthropicUsage(
+    uncachedInputTokens,
+    outputTokens,
+    cacheReadInputTokens,
+    cacheWriteInputTokens,
+  );
 
   try {
     for await (const event of stream) {
@@ -154,21 +187,12 @@ async function* streamAnthropic(
           uncachedInputTokens = event.message.usage.input_tokens;
           cacheReadInputTokens = event.message.usage.cache_read_input_tokens;
           cacheWriteInputTokens = event.message.usage.cache_creation_input_tokens;
-          yield {
-            type: 'usage',
-            ...createAnthropicUsage(
-              uncachedInputTokens,
-              outputTokens,
-              cacheReadInputTokens,
-              cacheWriteInputTokens,
-            ),
-          };
           break;
         case 'content_block_start':
           if (event.content_block.type === 'tool_use') {
             toolBlocks.set(event.index, {
-              id: event.content_block.id,
-              name: event.content_block.name,
+              toolCallId: event.content_block.id,
+              toolName: event.content_block.name,
               argsJson: '',
             });
           } else if (event.content_block.type === 'thinking') {
@@ -179,11 +203,7 @@ async function* streamAnthropic(
           if (event.delta.type === 'text_delta') {
             yield { type: 'text_delta', blockIndex: event.index, delta: event.delta.text };
           } else if (event.delta.type === 'thinking_delta') {
-            yield {
-              type: 'thinking_delta',
-              blockIndex: event.index,
-              delta: event.delta.thinking,
-            };
+            yield { type: 'thinking_delta', blockIndex: event.index, delta: event.delta.thinking };
           } else if (event.delta.type === 'signature_delta') {
             thinkingSignatures.set(
               event.index,
@@ -194,10 +214,10 @@ async function* streamAnthropic(
             if (toolBlock) {
               toolBlock.argsJson += event.delta.partial_json;
               yield {
-                type: 'tool_use_delta',
+                type: 'tool_call_delta',
                 blockIndex: event.index,
-                callId: toolBlock.id,
-                name: toolBlock.name,
+                toolCallId: toolBlock.toolCallId,
+                toolName: toolBlock.toolName,
                 argsDelta: event.delta.partial_json,
               };
             }
@@ -210,18 +230,18 @@ async function* streamAnthropic(
             try {
               args = JSON.parse(toolBlock.argsJson);
             } catch (error) {
-              throw new LLMToolArgumentsParseError(
-                'anthropic-llm',
-                toolBlock.id,
-                toolBlock.name,
+              throw new LLMToolArgumentsError(
+                'anthropic',
+                toolBlock.toolCallId,
+                toolBlock.toolName,
                 error,
               );
             }
             yield {
-              type: 'tool_use_complete',
+              type: 'tool_call_completed',
               blockIndex: event.index,
-              callId: toolBlock.id,
-              name: toolBlock.name,
+              toolCallId: toolBlock.toolCallId,
+              toolName: toolBlock.toolName,
               args,
             };
             toolBlocks.delete(event.index);
@@ -229,10 +249,10 @@ async function* streamAnthropic(
           if (thinkingSignatures.has(event.index)) {
             const signature = thinkingSignatures.get(event.index);
             yield {
-              type: 'thinking_complete',
+              type: 'thinking_completed',
               blockIndex: event.index,
               ...(signature
-                ? { state: { kind: 'anthropic' as const, signature } }
+                ? { replay: { protocol: 'anthropic' as const, signature } }
                 : {}),
             };
             thinkingSignatures.delete(event.index);
@@ -242,15 +262,6 @@ async function* streamAnthropic(
         case 'message_delta':
           outputTokens = event.usage.output_tokens;
           stopReason = mapStopReason(event.delta.stop_reason);
-          yield {
-            type: 'usage',
-            ...createAnthropicUsage(
-              uncachedInputTokens,
-              outputTokens,
-              cacheReadInputTokens,
-              cacheWriteInputTokens,
-            ),
-          };
           break;
         case 'message_stop':
           receivedMessageStop = true;
@@ -260,57 +271,45 @@ async function* streamAnthropic(
       }
     }
   } catch (error) {
-    throwIfAbortError(error, request.signal);
-    throw normalizeLLMProviderError(error);
+    rethrowIfAborted(error, request.signal);
+    throw normalizeLLMError(error);
   }
 
-  throwIfAborted(request.signal);
-  if (!receivedMessageStop) throw new LLMStreamProtocolError('anthropic-llm');
-  yield {
-    type: 'usage',
-    ...createAnthropicUsage(
-      uncachedInputTokens,
-      outputTokens,
-      cacheReadInputTokens,
-      cacheWriteInputTokens,
-    ),
-  };
-  yield { type: 'done', stopReason };
-}
-
-interface AnthropicMessages {
-  system: Anthropic.MessageCreateParams['system'];
-  messages: Anthropic.MessageParam[];
+  request.signal?.throwIfAborted();
+  if (!receivedMessageStop) throw new LLMIncompleteStreamError('anthropic');
+  yield { type: 'done', stopReason, usage: currentUsage() };
 }
 
 export function toAnthropicMessages(
+  systemMessages: readonly SystemMessage[] | undefined,
   messages: readonly Message[],
-  providerId: string,
-  modelId: string,
-): AnthropicMessages {
+  config: Pick<LLMConfig, 'providerId' | 'modelId' | 'protocol'>,
+  promptCaching: boolean,
+): {
+  system: Anthropic.MessageCreateParams['system'];
+  messages: Anthropic.MessageParam[];
+} {
   const system: Anthropic.TextBlockParam[] = [];
-  const result: Anthropic.MessageParam[] = [];
+  for (const item of systemMessages ?? []) {
+    system.push({
+      type: 'text',
+      text: item.content,
+      ...(promptCaching && item.cacheBreakpoint
+        ? { cache_control: { type: 'ephemeral' as const } }
+        : {}),
+    });
+  }
 
+  const result: Anthropic.MessageParam[] = [];
   for (const message of messages) {
-    if (message.role === 'system') {
-      system.push({
-        type: 'text',
-        text: message.content,
-        ...(message.cacheBreakpoint
-          ? { cache_control: { type: 'ephemeral' as const } }
-          : {}),
-      });
-      continue;
-    }
     if (message.role === 'user') {
       if (typeof message.content === 'string') {
-        appendAnthropicUser(result, message.cacheBreakpoint
-          ? [{
-              type: 'text',
-              text: message.content,
-              cache_control: { type: 'ephemeral' },
-            }]
-          : message.content);
+        appendAnthropicUser(
+          result,
+          promptCaching && message.cacheBreakpoint
+            ? [{ type: 'text', text: message.content, cache_control: { type: 'ephemeral' } }]
+            : message.content,
+        );
         continue;
       }
       const content: Anthropic.ContentBlockParam[] = [];
@@ -329,35 +328,47 @@ export function toAnthropicMessages(
           content.push(toAnthropicContentPart(block as ContentPart));
         }
       }
-      setLastCacheBreakpoint(content, message.cacheBreakpoint);
+      if (promptCaching && message.cacheBreakpoint) {
+        setLastCacheBreakpoint(content);
+      }
       appendAnthropicUser(result, content);
       continue;
     }
 
     const content: Anthropic.ContentBlockParam[] = [];
-    // 签名只回传给原生成目标, 正文和工具调用不受此检查影响.
-    const replayThinking = shouldReplayAnthropicThinking(message.generatedBy, providerId, modelId);
+    // Replay historical thinking blocks only when modelIdentity matches the current LLMConfig.
+    const replayThinking = isSameModelIdentity(message.modelIdentity, config);
     for (const block of message.content as readonly AssistantBlock[]) {
-      if (block.type === 'text') content.push({ type: 'text', text: block.text });
-      if (block.type === 'thinking' && block.signature && replayThinking) {
+      if (block.type === 'text') {
+        content.push({ type: 'text', text: block.text });
+      }
+      if (
+        block.type === 'thinking'
+        && replayThinking
+        && block.text !== undefined
+        && block.replay?.protocol === 'anthropic'
+      ) {
         content.push({
           type: 'thinking',
-          thinking: block.thinking,
-          signature: block.signature,
+          thinking: block.text,
+          signature: block.replay.signature,
         } as Anthropic.ContentBlockParam);
       }
-      if (block.type === 'tool_use') {
+      if (block.type === 'tool_call') {
         content.push({
           type: 'tool_use',
-          id: block.id,
-          name: block.name,
+          id: block.toolCallId,
+          name: block.toolName,
           input: block.args as Record<string, unknown>,
         });
       }
     }
-    setLastCacheBreakpoint(content, message.cacheBreakpoint);
+    if (promptCaching && message.cacheBreakpoint) {
+      setLastCacheBreakpoint(content);
+    }
     result.push({ role: 'assistant', content });
   }
+
   return { system: system.length > 0 ? system : undefined, messages: result };
 }
 
@@ -365,7 +376,7 @@ function appendAnthropicUser(
   messages: Anthropic.MessageParam[],
   content: string | Anthropic.ContentBlockParam[],
 ): void {
-  // 工具结果可分别保存成消息, 发送时合并相邻 user 消息以保持工具回复在同一批次.
+  // Tool results may be stored as separate user messages; merge adjacent user turns so Anthropic accepts the batch.
   const previous = messages.at(-1);
   if (previous?.role !== 'user') {
     messages.push({ role: 'user', content });
@@ -409,7 +420,9 @@ function toAnthropicContentPart(part: ContentPart): Anthropic.ContentBlockParam 
         source: { type: 'url', url: part.url },
       } as Anthropic.ContentBlockParam;
     case 'audio_data':
-      throw new TypeError('anthropic-llm audio must be rejected before conversion');
+    case 'video_data':
+    case 'video_url':
+      throw new TypeError(`anthropic ${part.type} content must be rejected by validateProtocolInput before conversion`);
   }
 }
 
@@ -430,11 +443,8 @@ function toAnthropicToolResultPart(
   };
 }
 
-function setLastCacheBreakpoint(
-  content: Anthropic.ContentBlockParam[],
-  enabled: true | undefined,
-): void {
-  if (!enabled || content.length === 0) return;
+function setLastCacheBreakpoint(content: Anthropic.ContentBlockParam[]): void {
+  if (content.length === 0) return;
   const last = content.pop()!;
   content.push({
     ...last,
@@ -458,12 +468,29 @@ function toAnthropicToolChoice(
   return { type: 'tool', name: choice.name };
 }
 
+function mergeAnthropicBetaHeader(
+  headers: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  const existingKey = headers
+    ? Object.keys(headers).find((key) => key.toLowerCase() === 'anthropic-beta')
+    : undefined;
+  const existing = existingKey ? headers?.[existingKey] : undefined;
+  if (!existing) {
+    return { 'anthropic-beta': INTERLEAVED_THINKING_BETA };
+  }
+  if (existing.split(',').map((item) => item.trim()).includes(INTERLEAVED_THINKING_BETA)) {
+    return { 'anthropic-beta': existing };
+  }
+  return { 'anthropic-beta': `${existing},${INTERLEAVED_THINKING_BETA}` };
+}
+
 function createAnthropicUsage(
   uncachedInputTokens: number,
   outputTokens: number,
   cacheReadInputTokens: number | null | undefined,
   cacheWriteInputTokens: number | null | undefined,
 ): LLMTokenUsage {
+  // Anthropic reports input_tokens excluding cache tokens; sum them so inputTokens always represents total input tokens.
   const inputTokens = uncachedInputTokens
     + (cacheReadInputTokens ?? 0)
     + (cacheWriteInputTokens ?? 0);
@@ -476,8 +503,8 @@ function createAnthropicUsage(
 }
 
 function mapStopReason(reason: string | null | undefined): LLMStopReason {
-  if (reason === 'tool_use') return 'tool_use';
-  if (reason === 'max_tokens') return 'max_tokens';
-  if (reason === 'stop_sequence') return 'stop_sequence';
-  return 'end_turn';
+  if (reason === 'tool_use') return 'tool_call';
+  if (reason === 'max_tokens' || reason === 'model_context_window_exceeded') return 'max_tokens';
+  if (reason === 'refusal') return 'content_filter';
+  return 'stop';
 }

@@ -69,6 +69,7 @@ export class SessionMessageQueue {
     const queuedInput: PendingQueuedInput = {
       id: randomUUID(),
       sessionId,
+      // TODO: 这里的 structuredClone 是?
       input: structuredClone(input),
       createdAt: Date.now(),
       delivery: 'next_turn',
@@ -286,6 +287,7 @@ export class SessionMessageQueue {
   }
 
   /**
+   * TODO: 这个为什么是 public ?
    * 请求在当前微任务后尝试启动下一轮 Turn(如果 Session 空闲且允许执行).
    * 排队入队, 后台通知到达, 创建/激活 Goal 以及手动压缩完成后都复用此入口.
    */
@@ -311,6 +313,7 @@ export class SessionMessageQueue {
     const turnId = randomUUID();
     try {
       // 先登记预留再调用 `startTurn`, 确保同步异常也能经由 `releaseReservedMessage` 退回草稿.
+      // TODO: 不就是拿取用户 Message呗
       const queueMessages = this.reserveNextMessagesForTurn(sessionId, turnId, {
         onlyNextIterationEligible: false,
       });
@@ -418,6 +421,9 @@ export class SessionMessageQueue {
     return reservation?.sourceType === 'completion_notices' && reservation.completionNoticeKeys.has(noticeKey);
   }
 
+  /**
+   * TODO: 名字不说人话
+   */
   private acceptsWork(sessionId: string): boolean {
     if (this.isShutdown || this.deps.sessionRunning.isClosed(sessionId)) return false;
     if (!this.deps.sessions.sessionExists(sessionId)) return false;

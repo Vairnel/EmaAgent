@@ -18,7 +18,7 @@ Within the authorized task, the following are mandatory acceptance criteria for 
 - Explain non-obvious parameter and return meanings, including units, reserved versus used capacity, thresholds versus hard limits, and the meaning of zero, null, undefined, true, or false.
 - Document asynchronous completion boundaries. Distinguish accepted, queued, written, synchronized, and closed. For relevant third-party events or flags, state what they indicate and what they do not guarantee.
 - Comment ordering constraints, paired resource operations, cancellation, cleanup, and concurrency-sensitive failure handling. Explain why an error is ignored, retried, or fatal; do not leave the reader to infer this from a catch block.
-- Put each explanation beside the declaration or branch it governs. Use plain language and concrete objects. Required explanations are not optional just because a later guideline discourages redundant comments.
+- Put each explanation beside the declaration or branch it governs. Use plain everyday language and concrete objects, explaining why something is done, why the order cannot change, and what breaks if it does. Avoid abstract jargon or bureaucratic labels that force the reader to decode the meaning. Required explanations are not optional just because a later guideline discourages redundant comments.
 - Do not add filler comments that restate syntax or obvious names. Both clear naming and necessary semantic comments are required.
 
 ### Review clarity before delivery
@@ -29,7 +29,7 @@ Read the changed declarations and normal, failure, and cleanup paths before repo
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-EmaAgent is a local-first, single-user desktop app: an anime character companion (persona, Live2D, voice) plus a coding/work Agent (files, shell, web, Tasks, Goals, subagents). Tauri + React frontend, local Node.js Server, SQLite storage under `~/.ema-agent` (override with `EMA_PROFILE_DIR`).
+EmaAgent is a local-first, single-user desktop app: an anime character companion (persona, Live2D, voice) plus a coding/work Agent (files, shell, web, Tasks, Goals, subagents). Tauri desktop host (frontend currently React, planned for full Vue rewrite on this refactor branch), local Node.js Server, SQLite storage under `~/.ema-agent` (override with `EMA_PROFILE_DIR`).
 
 ## Working agreements
 
@@ -39,13 +39,17 @@ Read the implementation, producers, boundaries, consumers, and relevant existing
 
 Prefer the simplest implementation that meets the supported behavior. Every field, interface, and check needs a real producer and consumer. Do not add wrappers, compatibility paths, or hypothetical extension points without a current use. Reuse the project's UI components and shared business types.
 
-Inspect Git status, diffs, or history only when explicitly requested. Do not stage, commit, reset, push, or remove unrelated work without authorization. Tests use temporary directories or in-memory databases; reading or changing an existing user database needs a confirmed target and scope.
+Inspect Git status, diffs, or history only when explicitly requested. Do not stage, commit, reset, push, or remove unrelated work without authorization. Keep pure directory moves and filename renames in separate commits from logic or comment changes so `git log --follow` preserves file history. Tests use temporary directories or in-memory databases; reading or changing an existing user database needs a confirmed target and scope.
 
-Match verification to the change and reuse relevant tests. Documentation edits do not require new test files or application builds. UI and native behavior require actual interaction checks, and native changes require rebuilding and restarting the host. Report exactly which checks ran.
+Naming conventions: `kebab-case` for package names, directories, TS/JS files, and Vue (`.vue`) files; `snake_case` for Rust (`.rs`) files (no `#[path = "..."]`), variables, functions, and fields; `PascalCase` for types, interfaces, classes, structs, and enums (keep `LLM`, `TTS`, and `STT` uppercase); `camelCase` for TS variables, functions, methods, and fields; `UPPER_SNAKE_CASE` for fixed constants. Use `Config` for static connection/persistent config (no `Connection`/`Cfg`), `Request` for external requests, and full `Options` for optional switches or 4+ constructor arguments (pass 1-3 constructor args directly; destructure `Options` into named fields; never use `opts`, `deps`, `params`, `this.opts`, or `this.deps`).
+
+Storage conventions: keep all SQL statements inside `@ema-agent/storage` repositories (business stores only call repository methods and transactions). Do not use SQL `FOREIGN KEY` / `ON DELETE CASCADE`; perform cross-table checks and cascading deletes explicitly in business store transactions.
+
+Match verification to the change and focus tests on real risk: prioritize error handling, protocol/storage contracts, cancellation, transactions, concurrency, and state transitions. Keep trivial math/validation checks compact (a single table-driven `it` inside an existing suite); do not write smoke tests or implementation-mirroring filler tests. Group tests by risk topic rather than 1-to-1 with source files (tiny packages may need 0 test files, small packages 1-2, core complex packages 3-5). Documentation edits do not require new test files or application builds. UI and native behavior require actual interaction checks, and native changes require rebuilding and restarting the host. Report exactly which checks ran.
 
 ## Commands
 
-pnpm 9 workspace (`src/*` and `apps/*`) driven by Turbo. Node >= 22 and Rust >= 1.90; release builds need the exact Node in `apps/desktop/release-config.json`.
+pnpm 9 workspace (`packages/*` and `apps/*`; migrating from legacy `src/*` on this refactor branch) driven by Turbo. Node >= 22 and Rust >= 1.90; release builds need the exact Node in `apps/desktop/release-config.json`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -75,11 +79,11 @@ Build and typecheck scheduling defaults to four concurrent package tasks. Root t
 
 ## Build model - the main gotcha
 
-Every `src/*` package exports compiled `./dist/index.js`, and dependents (Server, Desktop, other packages) resolve the `dist` output, not source. After editing a package, rebuild it (and anything between it and the consumer) before testing or running a dependent - otherwise you are exercising stale code. `pnpm --filter <pkg> test` runs vitest directly and does not rebuild dependencies; `pnpm test` via Turbo does.
+Every workspace package under `packages/*` (legacy `src/*` before migration) exports compiled `./dist/index.js`, and dependents (Server, Desktop, other packages) resolve the `dist` output, not source. After editing a package, rebuild it (and anything between it and the consumer) before testing or running a dependent - otherwise you are exercising stale code. `pnpm --filter <pkg> test` runs vitest directly and does not rebuild dependencies; `pnpm test` via Turbo does.
 
 Each package build clears its own `dist` before compiling, and every package has a `clean` command. `pnpm clean` removes these outputs but preserves native Rust targets and user profiles. Shared TypeScript options live in `tsconfig.base.json`; Turbo tracks that file as a global cache input. Keep `rootDir`, `outDir`, and browser/Node module differences in the package configurations.
 
-Package source sits directly in `src/<pkg>/` (no inner `src/`); tests live in `src/<pkg>/tests/*.test.ts`. Desktop tests live in `apps/desktop/tests/` and `apps/desktop/src/**/tests/`; DOM tests opt into jsdom themselves. `.gitignore` ignores all `*.js` / `*.d.ts`, so hand-written JS must be `.mjs` (or added as an explicit exception).
+Target package layout places source in `packages/<pkg>/src/` and tests in `packages/<pkg>/tests/*.test.ts` (before migration, legacy packages sit flat under `src/<pkg>/`). Desktop tests live in `apps/desktop/tests/` and `apps/desktop/src/**/tests/`; DOM tests opt into jsdom themselves. `.gitignore` ignores all `*.js` / `*.d.ts`, so hand-written JS must be `.mjs` (or added as an explicit exception).
 
 `@ema-agent/storage` build also copies `migrations/` into `dist/migrations`; shipping only compiled JS breaks fresh installs.
 
@@ -120,7 +124,7 @@ Read the relevant package README before changing a domain. Module READMEs explai
 - Root `CHANGELOG.md` and `CHANGELOG-zh.md` contain Unreleased changes and concise entries for at most 30 released versions. Older release notes belong in GitHub Releases.
 - GitHub Issues hold reproduction details and investigation progress. Historical local investigations are kept outside the application repository; do not recreate `docs/changes/` or use `docs/design/` as a diagnostic log.
 
-Write English in `README.md` and Chinese in a sibling `README-zh.md`, keeping the meaning aligned. Keep `CLAUDE.md` and `AGENTS.md` entirely in English. Code comments may be written in Chinese or English. Use ASCII (English half-width) punctuation in repository-authored prose, comments, prompts, and error messages, including Chinese prose. Preserve user input, user-supplied character or Skill text, third-party content, literal test fixtures, regex characters, and external protocol data.
+Write English in `README.md` and Chinese in a sibling `README-zh.md`, keeping the meaning aligned. Keep `CLAUDE.md` and `AGENTS.md` entirely in English. Write all code comments, error messages, and internal technical explanations in English. Use ASCII (English half-width) punctuation in repository-authored prose, comments, prompts, and error messages, including Chinese prose. Preserve user input, user-supplied character or Skill text, third-party content, literal test fixtures, regex characters, and external protocol data.
 
 ### Writing design decisions
 
