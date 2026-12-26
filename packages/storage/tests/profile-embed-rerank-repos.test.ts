@@ -5,6 +5,8 @@ import {
   EmbedProvidersRepo,
   RerankModelsRepo,
   RerankProvidersRepo,
+  STTModelsRepo,
+  STTProvidersRepo,
 } from '../src/index.js';
 
 const openDatabases: Database[] = [];
@@ -136,6 +138,73 @@ describe('profile embed and rerank repositories', () => {
 
     expect(models.deleteByProvider('siliconflow')).toBe(1);
     expect(providers.delete('siliconflow')).toBe(1);
+    expect(providers.listAll()).toEqual([]);
+  });
+
+  it('persists STT providers/models with explicit select, preserved createdAt, and delete cascades', () => {
+    const db = openProfileDb();
+    const providers = new STTProvidersRepo(db);
+    const models = new STTModelsRepo(db);
+    const nowSpy = vi.spyOn(Date, 'now');
+
+    nowSpy.mockReturnValue(1_000);
+    providers.upsert({
+      providerId: 'groq',
+      name: 'Groq',
+      icon: 'groq',
+      authType: 'api_key',
+      apiKey: 'gsk-1',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      headersJson: null,
+      extraBodyJson: '{"temperature":0}',
+    });
+
+    const loaded = providers.get('groq');
+    expect(loaded).toEqual({
+      providerId: 'groq',
+      name: 'Groq',
+      icon: 'groq',
+      authType: 'api_key',
+      apiKey: 'gsk-1',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      headersJson: null,
+      extraBodyJson: '{"temperature":0}',
+    });
+    expect(loaded).not.toHaveProperty('createdAt');
+    expect(loaded).not.toHaveProperty('updatedAt');
+
+    nowSpy.mockReturnValue(2_000);
+    providers.upsert({
+      providerId: 'groq',
+      name: 'Groq Fast',
+      icon: 'groq',
+      authType: 'api_key',
+      apiKey: 'gsk-2',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      headersJson: null,
+      extraBodyJson: null,
+    });
+    const auditRow = db.sqlite
+      .prepare('SELECT created_at, updated_at FROM stt_providers WHERE provider_id = ?')
+      .get('groq') as { created_at: number; updated_at: number };
+    expect(auditRow).toEqual({ created_at: 1_000, updated_at: 2_000 });
+
+    models.upsert({
+      providerId: 'groq',
+      id: 'whisper-large-v3-turbo',
+      name: 'Whisper Large v3 Turbo',
+      enabled: true,
+    });
+    expect(models.setEnabled('groq', 'whisper-large-v3-turbo', false)).toBe(1);
+    expect(models.get('groq', 'whisper-large-v3-turbo')).toEqual({
+      providerId: 'groq',
+      id: 'whisper-large-v3-turbo',
+      name: 'Whisper Large v3 Turbo',
+      enabled: false,
+    });
+
+    expect(models.deleteByProvider('groq')).toBe(1);
+    expect(providers.delete('groq')).toBe(1);
     expect(providers.listAll()).toEqual([]);
   });
 });

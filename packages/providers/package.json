@@ -29,6 +29,7 @@
     "@ema-agent/llm": "workspace:*",
     "@ema-agent/rerank": "workspace:*",
     "@ema-agent/storage": "workspace:*",
+    "@ema-agent/stt": "workspace:*",
     "zod": "^4.4.3"
   },
   "devDependencies": {

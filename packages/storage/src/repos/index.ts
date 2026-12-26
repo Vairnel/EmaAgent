@@ -20,5 +20,11 @@ export type { RerankProviderRow } from './profile/providers/rerank-providers.js'
 export { RerankModelsRepo } from './profile/providers/rerank-models.js';
 export type { RerankModelRow } from './profile/providers/rerank-models.js';
 
+export { STTProvidersRepo } from './profile/providers/stt-providers.js';
+export type { STTProviderRow } from './profile/providers/stt-providers.js';
+
+export { STTModelsRepo } from './profile/providers/stt-models.js';
+export type { STTModelRow } from './profile/providers/stt-models.js';
+
 export { ProviderOAuthCredentialsRepo } from './profile/providers/provider-oauth-credentials.js';
 export type { ProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';

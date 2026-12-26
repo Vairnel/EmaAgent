@@ -94,6 +94,29 @@ CREATE TABLE rerank_models (
   PRIMARY KEY (provider_id, id)
 );
 
+CREATE TABLE stt_providers (
+  provider_id     TEXT    PRIMARY KEY,
+  name            TEXT    NOT NULL,
+  icon            TEXT,
+  auth_type       TEXT    NOT NULL CHECK (auth_type IN ('none', 'api_key', 'oauth')),
+  api_key         TEXT,
+  base_url        TEXT    NOT NULL,
+  headers_json    TEXT,
+  extra_body_json TEXT,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+
+CREATE TABLE stt_models (
+  provider_id TEXT    NOT NULL,
+  id          TEXT    NOT NULL,
+  name        TEXT,
+  enabled     INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (provider_id, id)
+);
+
 CREATE TABLE provider_oauth_credentials (
   provider_id   TEXT    PRIMARY KEY,
   access_token  TEXT    NOT NULL,

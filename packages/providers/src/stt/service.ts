@@ -1,0 +1,315 @@
+import { createSTT as createSTTClient, type STT } from '@ema-agent/stt';
+import type { Database } from '@ema-agent/storage';
+import { ProviderError } from '../errors.js';
+import type { ProviderValidationResult } from '../types.js';
+import {
+  assertValidBaseUrl,
+  assertValidProviderId,
+  normalizeExtraBody,
+  normalizeHeaders,
+  normalizeOptionalText,
+  normalizeProviderAuth,
+  normalizeProviderName,
+  resolveAuthSecret,
+} from '../validation/index.js';
+import {
+  BUILTIN_STT_PROVIDERS,
+  isBuiltinSTTProvider,
+} from './providers/index.js';
+import { STTProviderStore } from './store.js';
+import type {
+  CreateSTTModel,
+  CreateSTTProvider,
+  STTModel,
+  STTProvider,
+  UpdateSTTModel,
+  UpdateSTTProvider,
+} from './types.js';
+
+const VALIDATE_TIMEOUT_MS = 10_000;
+const PROBE_SAMPLE_RATE = 16_000;
+const PROBE_DURATION_SAMPLES = 8_000; // 0.5 seconds at 16 kHz mono 16-bit PCM.
+
+/** Builds a valid 0.5-second silent 16 kHz mono PCM16LE WAV used by STT connectivity probes. */
+function createValidationProbeWav(): Uint8Array {
+  const channels = 1;
+  const bitsPerSample = 16;
+  const blockAlign = channels * (bitsPerSample / 8);
+  const byteRate = PROBE_SAMPLE_RATE * blockAlign;
+  const pcmBytes = PROBE_DURATION_SAMPLES * blockAlign;
+  const wav = Buffer.alloc(44 + pcmBytes);
+
+  wav.write('RIFF', 0, 'ascii');
+  wav.writeUInt32LE(36 + pcmBytes, 4);
+  wav.write('WAVE', 8, 'ascii');
+  wav.write('fmt ', 12, 'ascii');
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); // PCM linear format
+  wav.writeUInt16LE(channels, 22);
+  wav.writeUInt32LE(PROBE_SAMPLE_RATE, 24);
+  wav.writeUInt32LE(byteRate, 28);
+  wav.writeUInt16LE(blockAlign, 32);
+  wav.writeUInt16LE(bitsPerSample, 34);
+  wav.write('data', 36, 'ascii');
+  wav.writeUInt32LE(pcmBytes, 40);
+  return new Uint8Array(wav.buffer, wav.byteOffset, wav.byteLength);
+}
+
+const VALIDATION_PROBE_WAV = createValidationProbeWav();
+
+interface STTProviderRecord {
+  provider: STTProvider;
+  models: Map<string, STTModel>;
+}
+
+function sortedModels(models: ReadonlyMap<string, STTModel>): readonly STTModel[] {
+  return [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Manages STT providers, manually configured models, live WAV probe validation, and STT handle creation. */
+export class STTProviderService {
+  private readonly store: STTProviderStore;
+  private readonly providers = new Map<string, STTProviderRecord>();
+
+  constructor(db: Database) {
+    this.store = new STTProviderStore(db);
+  }
+
+  /** Hydrates built-in defaults overlaid with SQLite edits and persisted models without writing untouched built-ins. */
+  init(): void {
+    const { savedProviders, savedModelsByProvider } = this.store.loadAll();
+    this.providers.clear();
+
+    for (const builtin of BUILTIN_STT_PROVIDERS) {
+      const effective = savedProviders.get(builtin.id) ?? builtin;
+      const models = new Map(savedModelsByProvider.get(builtin.id));
+      this.providers.set(builtin.id, {
+        provider: { ...effective, models: sortedModels(models) },
+        models,
+      });
+    }
+
+    for (const [providerId, customProvider] of savedProviders) {
+      if (this.providers.has(providerId)) continue;
+      const models = new Map(savedModelsByProvider.get(providerId));
+      this.providers.set(providerId, {
+        provider: { ...customProvider, models: sortedModels(models) },
+        models,
+      });
+    }
+  }
+
+  list(): STTProvider[] {
+    return [...this.providers.values()]
+      .map((record) => record.provider)
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  get(providerId: string): STTProvider {
+    return this.requireRecord(providerId).provider;
+  }
+
+  create(data: CreateSTTProvider): STTProvider {
+    assertValidProviderId(data.id);
+    if (this.providers.has(data.id) || isBuiltinSTTProvider(data.id)) {
+      throw new ProviderError('provider/already_exists', `STT provider "${data.id}" already exists`);
+    }
+
+    const icon = normalizeOptionalText(data.icon);
+    const headers = normalizeHeaders(data.headers);
+    const extraBody = normalizeExtraBody(data.extraBody);
+
+    const provider: STTProvider = {
+      id: data.id,
+      name: normalizeProviderName(data.name),
+      ...(icon ? { icon } : {}),
+      isBuiltin: false,
+      auth: normalizeProviderAuth(data.auth),
+      baseUrl: assertValidBaseUrl(data.baseUrl),
+      ...(headers ? { headers } : {}),
+      ...(extraBody ? { extraBody } : {}),
+      models: [],
+    };
+
+    this.store.createProvider(provider);
+    this.providers.set(provider.id, { provider, models: new Map() });
+    return provider;
+  }
+
+  update(providerId: string, data: UpdateSTTProvider): STTProvider {
+    const record = this.requireRecord(providerId);
+    const current = record.provider;
+
+    const name = data.name === undefined ? current.name : normalizeProviderName(data.name);
+    const icon = data.icon === undefined ? current.icon : normalizeOptionalText(data.icon);
+    const auth = data.auth === undefined ? current.auth : normalizeProviderAuth(data.auth);
+    const baseUrl = data.baseUrl === undefined ? current.baseUrl : assertValidBaseUrl(data.baseUrl);
+    const headers = data.headers === undefined ? current.headers : normalizeHeaders(data.headers);
+    const extraBody = data.extraBody === undefined ? current.extraBody : normalizeExtraBody(data.extraBody);
+
+    const updated: STTProvider = {
+      id: current.id,
+      name,
+      ...(icon ? { icon } : {}),
+      isBuiltin: current.isBuiltin,
+      auth,
+      baseUrl,
+      ...(headers ? { headers } : {}),
+      ...(extraBody ? { extraBody } : {}),
+      models: current.models,
+    };
+
+    this.store.updateProvider(updated);
+    record.provider = updated;
+    return updated;
+  }
+
+  delete(providerId: string): void {
+    this.requireRecord(providerId);
+    if (isBuiltinSTTProvider(providerId)) {
+      throw new ProviderError('provider/builtin_protected', `Built-in provider "${providerId}" cannot be deleted`);
+    }
+
+    this.store.deleteProvider(providerId);
+    this.providers.delete(providerId);
+  }
+
+  listModels(providerId: string): readonly STTModel[] {
+    return this.requireRecord(providerId).provider.models;
+  }
+
+  createModel(providerId: string, data: CreateSTTModel): STTModel {
+    const record = this.requireRecord(providerId);
+    const modelId = data.id.trim();
+    if (!modelId) {
+      throw new ProviderError('provider/invalid_config', 'Model id cannot be empty');
+    }
+    if (record.models.has(modelId)) {
+      throw new ProviderError(
+        'provider/already_exists',
+        `STT model "${modelId}" already exists under provider "${providerId}"`,
+      );
+    }
+
+    const name = normalizeOptionalText(data.name);
+    const model: STTModel = {
+      id: modelId,
+      ...(name ? { name } : {}),
+      source: 'manual',
+      enabled: data.enabled ?? true,
+    };
+
+    this.store.upsertModel(providerId, model);
+    record.models.set(model.id, model);
+    this.syncProviderModels(record);
+    return model;
+  }
+
+  updateModel(providerId: string, modelId: string, data: UpdateSTTModel): STTModel {
+    const record = this.requireRecord(providerId);
+    const existing = this.requireModel(record, modelId);
+
+    const name = data.name === undefined ? existing.name : normalizeOptionalText(data.name);
+    const updated: STTModel = {
+      id: existing.id,
+      ...(name ? { name } : {}),
+      source: 'manual',
+      enabled: data.enabled ?? existing.enabled,
+    };
+
+    this.store.upsertModel(providerId, updated);
+    record.models.set(updated.id, updated);
+    this.syncProviderModels(record);
+    return updated;
+  }
+
+  setModelEnabled(providerId: string, modelId: string, enabled: boolean): STTModel {
+    const record = this.requireRecord(providerId);
+    const existing = this.requireModel(record, modelId);
+
+    const updated: STTModel = { ...existing, enabled };
+    this.store.setModelEnabled(providerId, modelId, enabled);
+    record.models.set(modelId, updated);
+    this.syncProviderModels(record);
+    return updated;
+  }
+
+  deleteModel(providerId: string, modelId: string): void {
+    const record = this.requireRecord(providerId);
+    this.requireModel(record, modelId);
+
+    this.store.deleteModel(providerId, modelId);
+    record.models.delete(modelId);
+    this.syncProviderModels(record);
+  }
+
+  /**
+   * Sends a minimal 0.5-second 16 kHz mono WAV clip to POST /audio/transcriptions with a 10-second timeout
+   * to verify the provider URL, credentials, and manually configured modelId end to end.
+   */
+  async validate(providerId: string, modelId: string): Promise<ProviderValidationResult> {
+    this.requireRecord(providerId);
+    const startedAt = Date.now();
+    try {
+      const stt = this.createSTT(providerId, modelId);
+      await stt({
+        audio: VALIDATION_PROBE_WAV,
+        mimeType: 'audio/wav',
+        filename: 'probe.wav',
+        signal: AbortSignal.timeout(VALIDATE_TIMEOUT_MS),
+      });
+      return { ok: true, latencyMs: Date.now() - startedAt };
+    } catch (error) {
+      return {
+        ok: false,
+        latencyMs: Date.now() - startedAt,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /** Builds a reusable STT handle. Does not require modelId to be saved in stt_models. */
+  createSTT(providerId: string, modelId: string): STT {
+    const provider = this.get(providerId);
+    const normalizedModelId = modelId.trim();
+    if (!normalizedModelId) {
+      throw new ProviderError('provider/invalid_config', 'Model id cannot be empty');
+    }
+
+    const secret = resolveAuthSecret(provider.id, provider.auth);
+    return createSTTClient({
+      providerId: provider.id,
+      modelId: normalizedModelId,
+      baseUrl: provider.baseUrl,
+      ...(secret !== undefined ? { apiKey: secret } : {}),
+      ...(provider.headers ? { headers: provider.headers } : {}),
+      ...(provider.extraBody ? { extraBody: provider.extraBody } : {}),
+    });
+  }
+
+  private requireRecord(providerId: string): STTProviderRecord {
+    const record = this.providers.get(providerId);
+    if (!record) {
+      throw new ProviderError('provider/not_found', `STT provider "${providerId}" was not found`);
+    }
+    return record;
+  }
+
+  private requireModel(record: STTProviderRecord, modelId: string): STTModel {
+    const model = record.models.get(modelId);
+    if (!model) {
+      throw new ProviderError(
+        'provider/model_not_found',
+        `STT model "${modelId}" was not found under provider "${record.provider.id}"`,
+      );
+    }
+    return model;
+  }
+
+  private syncProviderModels(record: STTProviderRecord): void {
+    record.provider = {
+      ...record.provider,
+      models: sortedModels(record.models),
+    };
+  }
+}

@@ -12,6 +12,8 @@ export {
   providerOAuthCredentialsTable,
   rerankModelsTable,
   rerankProvidersTable,
+  sttModelsTable,
+  sttProvidersTable,
 } from './schemas/index.js';
 export type {
   EmbedProviderAuthTypeColumn,
@@ -26,7 +28,10 @@ export type {
   NewProviderOAuthCredentialRow,
   NewRerankModelRow,
   NewRerankProviderRow,
+  NewSTTModelRow,
+  NewSTTProviderRow,
   RerankProviderAuthTypeColumn,
+  STTProviderAuthTypeColumn,
 } from './schemas/index.js';
 
 export {
@@ -37,6 +42,8 @@ export {
   ProviderOAuthCredentialsRepo,
   RerankModelsRepo,
   RerankProvidersRepo,
+  STTModelsRepo,
+  STTProvidersRepo,
 } from './repos/index.js';
 export type {
   EmbedModelRow,
@@ -48,4 +55,6 @@ export type {
   ProviderOAuthCredentialRow,
   RerankModelRow,
   RerankProviderRow,
+  STTModelRow,
+  STTProviderRow,
 } from './repos/index.js';

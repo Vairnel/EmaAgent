@@ -59,6 +59,8 @@ db.close();
 | `profile` | `embed_models` | `EmbedModelsRepo` | `(provider_id, id)`; `dim > 0` | 手填的向量模型及其声明维度 |
 | `profile` | `rerank_providers` | `RerankProvidersRepo` | `provider_id` | 每个改过或自定义的重排供应商占一行 (单一 `POST /rerank` 协议, 无 `protocol` 列) |
 | `profile` | `rerank_models` | `RerankModelsRepo` | `(provider_id, id)` | 手填的重排模型 |
+| `profile` | `stt_providers` | `STTProvidersRepo` | `provider_id` | 每个改过或自定义的 STT 供应商占一行 (单一 OpenAI 兼容 `POST /audio/transcriptions` 协议, 无 `protocol` 列) |
+| `profile` | `stt_models` | `STTModelsRepo` | `(provider_id, id)` | 手填的 STT 模型 |
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | 单独存储每个供应商的 OAuth 访问与刷新凭证 |
 
 ## 核心约定

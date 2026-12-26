@@ -2,49 +2,48 @@
 
 [English](README.md)
 
-`@ema-agent/stt` 把一整段音频上传到语音转文字 API, 返回文本和可选的时间分段.
+`@ema-agent/stt` 是 EmaAgent 底层的语音转文字 (STT) 传输包. 它直接通过 Node 原生 `fetch` (`multipart/form-data`) 调用兼容 OpenAI 的 `POST ${baseUrl}/audio/transcriptions` 接口 (覆盖 OpenAI, SiliconFlow, Groq, Fireworks, Together 以及本地 `whisper.cpp`, `faster-whisper-server`, Speaches), 返回转写文本以及可选的时间分段, 音频时长和 Token 用量.
 
-## 使用
+本包没有任何内部工作区依赖和第三方 SDK 依赖. 运行要求 Node >= 22.
 
-调用方提供从文件或录音读出的音频字节.
+## 使用方式
 
 ```ts
-import { createSTTCall } from '@ema-agent/stt';
+import { createSTT, type STTConfig } from '@ema-agent/stt';
 
-const transcribe = createSTTCall({
-  protocol: 'openai-stt',
-  baseUrl: 'http://127.0.0.1:8080/v1',
-}, 'transcription-model');
+const config: STTConfig = {
+  providerId: 'siliconflow',
+  modelId: 'FunAudioLLM/SenseVoiceSmall',
+  baseUrl: 'https://api.siliconflow.cn/v1',
+  apiKey,
+};
 
+const transcribe = createSTT(config);
 const result = await transcribe({
   audio: audioBytes,
   mimeType: 'audio/wav',
-  language: 'en',
-  signal: AbortSignal.timeout(30_000),
+  filename: 'clip.wav',
+  signal,
+  onUsage: (detail) => {
+    // 每次请求结束在 finally 里只触发一次, 含 providerId, modelId, status, audioBytes, audioSeconds, usage, durationMs 和 errorCode.
+  },
 });
-// result.text and optional result.segments
 ```
 
-`createSTTCall(connection, modelId)` 选定协议和模型. 每次调用传入 `audio`, `mimeType`, 可选的 `language` 和 `signal`. 空音频, 空白 MIME 类型和空白模型 ID 会报错.
+## 核心约定
 
-## 请求与响应
+- **单一 OpenAI 兼容 multipart 协议**: 向 `POST ${baseUrl}/audio/transcriptions` 上传 `file` 和 `model` (以及可选 `language`, `prompt` 和 `config.extraBody` 表单字段). 自动剥离手动传入的 `Content-Type` 请求头以便 `fetch` 生成 multipart boundary, 且 `extraBody` 不会覆盖受保护的 `file` 和 `model`.
+- **不强制指定 `response_format`**: OpenAI `gpt-4o-transcribe` 和 SiliconFlow `Qwen3-ASR` 都会对 `verbose_json` 返回 HTTP 400, 因此默认使用服务端原生 JSON 响应; 若响应包含 `segments`, `duration` 或 `usage`, 校验通过后原样透出.
+- **MIME 清洗与文件名推导**: 自动剥离浏览器录音带的参数后缀 (如 `audio/webm;codecs=opus`), 优先使用调用方传入的 `filename`, 否则按 MIME 映射到常见音频后缀 (`wav`, `webm`, `mp3`, `ogg`, `flac`, `m4a`, `bin`).
+- **同时兼容按秒和按 Token 记账**: 按 `usage.seconds` (`type: 'duration'`) -> 顶层 `duration` -> 最后一段 `segments` 结束时间的优先级提取 `audioSeconds`; 当 `gpt-4o-transcribe` 等模型返回 `usage.type === 'tokens'` 时同步提取 `STTTokenUsage`.
+- **超时, 取消与 `onUsage`**: 内置默认超时 `STT_REQUEST_TIMEOUT_MS` (60,000 ms), 与外部 `request.signal` 合并 (`stt/timeout` 记为 `'failed'`, 调用方取消记为 `stt/aborted` / `'cancelled'`). HTTP 401/403 归类为 `stt/credentials`. `request.onUsage` 在 `finally` 中带异常捕获执行一次, 记账失败不影响转写结果.
 
-`openai-stt` 表示兼容 OpenAI 的 `POST /audio/transcriptions` 格式, 不限定供应商. 默认地址为 `https://api.openai.com/v1`.
-
-请求使用 multipart 上传 `file`, `model`, 以及非空白的 `language`. 不指定 `response_format`, 读取接口默认返回的 JSON. 如果强制要求 `verbose_json`, 只接受普通 JSON 的兼容模型就会拒绝请求.
-
-成功响应必须包含字符串 `text`. 如果返回 `segments`, 每段都必须包含文本, 时间必须有限且非负, 结束时间不能早于开始时间. 协议把秒换算为四舍五入后的毫秒, 以 `startMs` 和 `endMs` 返回. 没有分段时保持缺失, 不补造分段.
-
-HTTP 失败或响应格式不正确时抛 `STTError`, 带错误码, 可附 HTTP 状态码和原因. HTTP 错误信息最多包含供应商响应正文的 500 个字符. `fetch` 的网络与取消错误原样抛出. 每次调用只发一个请求, 取消和超时由调用方传入的 `signal` 控制.
-
-## 应用调用与验证
-
-Server 的 [composition/speech.ts](../../apps/server/src/composition/speech.ts) 在语音输入时读取 `stt` 绑定, 在设置页测试时使用明确选定的供应商和模型. 它解析连接, 创建 `CallSTT`, 并记录用量. [routes/providers/capabilities.ts](../../apps/server/src/routes/providers/capabilities.ts) 读取上传音频, 或请求转写当前角色的参考录音. 音频进入本包前, Server 已执行上传体积限制.
-
-[speechToText.ts](speechToText.ts) 处理输入和结果检查, [protocols/openAi.ts](protocols/openAi.ts) 处理 multipart 字段与响应转换.
+## 本地验证
 
 ```sh
+pnpm --filter @ema-agent/stt build
+pnpm --filter @ema-agent/stt typecheck
 pnpm --filter @ema-agent/stt test
 ```
 
-测试替换 `fetch`, 检查 multipart 字段, 可选分段, 时间换算, 无效输入和单次请求失败, 不向付费供应商发送音频.
+单元测试通过拦截 `globalThis.fetch` 运行, 不会发起真实网络或付费 API 调用.

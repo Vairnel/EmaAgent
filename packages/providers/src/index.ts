@@ -64,3 +64,19 @@ export {
   resolveRerankProviderTemplate,
 } from './rerank/providers/index.js';
 export { RerankProviderService } from './rerank/service.js';
+
+export type {
+  CreateSTTModel,
+  CreateSTTProvider,
+  STTModel,
+  STTProvider,
+  UpdateSTTModel,
+  UpdateSTTProvider,
+} from './stt/types.js';
+export {
+  BUILTIN_STT_PROVIDERS,
+  findBuiltinSTTProvider,
+  isBuiltinSTTProvider,
+  resolveSTTProviderTemplate,
+} from './stt/providers/index.js';
+export { STTProviderService } from './stt/service.js';

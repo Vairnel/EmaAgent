@@ -59,6 +59,8 @@ db.close();
 | `profile` | `embed_models` | `EmbedModelsRepo` | `(provider_id, id)`; `dim > 0` | Manually configured embedding models with declared vector dimension |
 | `profile` | `rerank_providers` | `RerankProvidersRepo` | `provider_id` | Single row per saved rerank provider (single `POST /rerank` protocol, no `protocol` column) |
 | `profile` | `rerank_models` | `RerankModelsRepo` | `(provider_id, id)` | Manually configured rerank models |
+| `profile` | `stt_providers` | `STTProvidersRepo` | `provider_id` | Single row per saved STT provider (single OpenAI-compatible `POST /audio/transcriptions` protocol, no `protocol` column) |
+| `profile` | `stt_models` | `STTModelsRepo` | `(provider_id, id)` | Manually configured STT models |
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | Stores OAuth access/refresh tokens separately from provider protocol rows |
 
 ## Core Contracts

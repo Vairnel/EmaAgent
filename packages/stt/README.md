@@ -2,49 +2,48 @@
 
 [中文](README-zh.md)
 
-`@ema-agent/stt` uploads a complete audio recording to a speech-to-text API and returns text with optional time segments.
+`@ema-agent/stt` is the low-level speech-to-text transport package for EmaAgent. It uploads an encoded audio clip via native `fetch` (`multipart/form-data`) to the OpenAI-compatible `POST ${baseUrl}/audio/transcriptions` API (used by OpenAI, SiliconFlow, Groq, Fireworks, Together, `whisper.cpp`, `faster-whisper-server`, and Speaches) and returns transcribed text with optional segments, audio duration, and token usage.
 
-## Use
+This package has no internal workspace dependencies and no external SDK dependencies. Requires Node >= 22.
 
-The caller supplies audio bytes read from a file or recording.
+## Usage
 
 ```ts
-import { createSTTCall } from '@ema-agent/stt';
+import { createSTT, type STTConfig } from '@ema-agent/stt';
 
-const transcribe = createSTTCall({
-  protocol: 'openai-stt',
-  baseUrl: 'http://127.0.0.1:8080/v1',
-}, 'transcription-model');
+const config: STTConfig = {
+  providerId: 'siliconflow',
+  modelId: 'FunAudioLLM/SenseVoiceSmall',
+  baseUrl: 'https://api.siliconflow.cn/v1',
+  apiKey,
+};
 
+const transcribe = createSTT(config);
 const result = await transcribe({
   audio: audioBytes,
   mimeType: 'audio/wav',
-  language: 'en',
-  signal: AbortSignal.timeout(30_000),
+  filename: 'clip.wav',
+  signal,
+  onUsage: (detail) => {
+    // Runs once in finally with providerId, modelId, status, audioBytes, audioSeconds, usage, durationMs, and errorCode.
+  },
 });
-// result.text and optional result.segments
 ```
 
-`createSTTCall(connection, modelId)` selects the protocol and model. A call accepts `audio`, `mimeType`, optional `language`, and optional `signal`. Empty audio, a blank MIME type, and a blank model ID are rejected.
+## Core Contracts
 
-## Request and response
+- **Single OpenAI-compatible multipart protocol**: Posts `file` and `model` (plus optional `language`, `prompt`, and `config.extraBody` form fields) to `POST ${baseUrl}/audio/transcriptions`. Manual `Content-Type` headers are omitted so `fetch` generates the multipart boundary, and `extraBody` cannot overwrite `file` or `model`.
+- **No forced `response_format`**: Leaves `response_format` unset by default because models such as OpenAI `gpt-4o-transcribe` and SiliconFlow `Qwen3-ASR` reject `verbose_json` with HTTP 400. When a provider returns `segments`, `duration`, or `usage`, they are validated and surfaced cleanly.
+- **MIME normalization and filename inference**: Strips codec suffixes (such as `audio/webm;codecs=opus`) for the uploaded `Blob`, prefers explicit `request.filename` when provided, and otherwise infers an extension (`wav`, `webm`, `mp3`, `ogg`, `flac`, `m4a`, `bin`).
+- **Dual usage accounting (duration and tokens)**: Extracts `audioSeconds` from `usage.seconds` (`type: 'duration'`), top-level `duration`, or the last segment end time, and extracts `STTTokenUsage` when token-metered models (such as `gpt-4o-transcribe`) return `usage.type === 'tokens'`.
+- **Timeout, cancellation, and `onUsage`**: Enforces `STT_REQUEST_TIMEOUT_MS` (60,000 ms) combined with optional `request.signal` (`stt/timeout` -> `'failed'`, caller abort -> `stt/aborted` / `'cancelled'`). HTTP 401/403 maps to `stt/credentials`. `request.onUsage` fires once in `finally` inside a `try/catch` so accounting failures never break transcription results.
 
-`openai-stt` means an OpenAI-compatible `POST /audio/transcriptions` format, not a restriction to one supplier. The default base URL is `https://api.openai.com/v1`.
-
-The request is multipart with `file`, `model`, and a nonblank `language` if supplied. It leaves `response_format` unset and reads the default JSON response. Requiring `verbose_json` would reject compatible models that only accept ordinary JSON responses.
-
-A successful response must contain a string `text`. If `segments` is present, each segment must have text and finite, nonnegative times with end at or after start. The protocol converts seconds to rounded milliseconds, returned as `startMs` and `endMs`. A response without segments stays without segments.
-
-HTTP errors and malformed responses raise `STTError`, which carries a code, optional HTTP status, and optional cause. HTTP error messages include at most 500 characters of the provider's response body. Network and cancellation errors from `fetch` propagate as received. Each call makes one request; cancellation and timeout come from the caller's `signal`.
-
-## Application calls and checks
-
-Server [composition/speech.ts](../../apps/server/src/composition/speech.ts) reads the `stt` binding for voice input, or uses an explicitly chosen provider/model for the settings-page test. It resolves the connection, creates `CallSTT`, and records usage. [routes/providers/capabilities.ts](../../apps/server/src/routes/providers/capabilities.ts) reads uploaded audio or requests a transcription of the current character's reference recording. Upload size limits are applied by the Server before audio reaches this package.
-
-Read [speechToText.ts](speechToText.ts) for input and result checks, and [protocols/openAi.ts](protocols/openAi.ts) for multipart fields and response conversion.
+## Verify
 
 ```sh
+pnpm --filter @ema-agent/stt build
+pnpm --filter @ema-agent/stt typecheck
 pnpm --filter @ema-agent/stt test
 ```
 
-Tests replace `fetch` to inspect multipart fields, optional segments, time conversion, invalid inputs, and single-request failures. They do not send audio to a paid provider.
+Tests mock `globalThis.fetch` and do not make live network or paid API calls.

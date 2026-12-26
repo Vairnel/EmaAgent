@@ -30,5 +30,14 @@ export type {
 export { rerankModelsTable } from './profile/providers/rerank-models.js';
 export type { NewRerankModelRow } from './profile/providers/rerank-models.js';
 
+export { sttProvidersTable } from './profile/providers/stt-providers.js';
+export type {
+  NewSTTProviderRow,
+  STTProviderAuthTypeColumn,
+} from './profile/providers/stt-providers.js';
+
+export { sttModelsTable } from './profile/providers/stt-models.js';
+export type { NewSTTModelRow } from './profile/providers/stt-models.js';
+
 export { providerOAuthCredentialsTable } from './profile/providers/provider-oauth-credentials.js';
 export type { NewProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';
