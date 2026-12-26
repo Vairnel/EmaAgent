@@ -1,29 +1,22 @@
-import type { ModelCapability, ModelBindingModule } from './types.js';
-
 export type ProviderErrorCode =
-  | 'already_exists'
-  | 'invalid_configuration'
-  | 'not_found'
-  | 'capability_disabled'
-  | 'credential_missing'
-  | 'provider_in_use'
-  | 'provider_capability_in_use'
-  | 'model_in_use'
-  | 'model_not_found';
+  | 'provider/not_found'
+  | 'provider/already_exists'
+  | 'provider/invalid_config'
+  | 'provider/credential_missing'
+  | 'provider/protocol_unsupported'
+  | 'provider/model_not_found'
+  | 'provider/builtin_protected'
+  | 'provider/remote_fetch_failed'
+  | 'provider/dev_models_fetch_failed';
 
-export interface ProviderBindingConflict {
-  module: ModelBindingModule;
-  modelId: string;
-  capability: ModelCapability;
-}
-
+/** Typed domain error raised by provider management, remote model discovery, and runtime creation. */
 export class ProviderError extends Error {
   constructor(
     readonly code: ProviderErrorCode,
     message: string,
-    readonly conflicts: readonly ProviderBindingConflict[] = [],
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = 'ProviderError';
   }
 }

@@ -1081,10 +1081,19 @@ importers:
 
   packages/providers:
     dependencies:
+      '@ema-agent/llm':
+        specifier: workspace:*
+        version: link:../llm
       '@ema-agent/storage':
         specifier: workspace:*
         version: link:../storage
+      zod:
+        specifier: ^4.4.3
+        version: 4.4.3
     devDependencies:
+      '@types/node':
+        specifier: ^20.0.0
+        version: 20.19.39
       rimraf:
         specifier: ^5.0.0
         version: 5.0.10

@@ -1,7 +1,33 @@
-export * from './types.js';
-export * from './providers.js';
-export * from './models.js';
-export * from './model-bindings.js';
-export * from './errors.js';
-export * from './events.js';
-export * from './catalog/models-dev-catalog.js';
+export type {
+  BaseModel,
+  BaseProvider,
+  ProviderAuth,
+  ProviderValidationResult,
+} from './types.js';
+export { ProviderError } from './errors.js';
+export type { ProviderErrorCode } from './errors.js';
+
+export type {
+  CreateLLMModel,
+  CreateLLMProvider,
+  LLMModel,
+  LLMProvider,
+  UpdateLLMModel,
+  UpdateLLMProvider,
+} from './llm/types.js';
+export {
+  BUILTIN_LLM_PROVIDERS,
+  findBuiltinLLMProvider,
+  isBuiltinLLMProvider,
+  resolveLLMProviderTemplate,
+} from './llm/providers/index.js';
+export {
+  clearDevModelsCache,
+  fetchDevModels,
+  findDevModel,
+  loadDevModelsFromFile,
+  MODELS_DEV_API_URL,
+  parseDevModelsPayload,
+} from './llm/models-dev.js';
+export type { DevModel, DevModelsCache } from './llm/models-dev.js';
+export { LLMProviderService } from './llm/service.js';
