@@ -170,6 +170,10 @@ export function createLLMStream(config: LLMConfig): LLMStream {
       if (request.onUsage) {
         try {
           request.onUsage({
+            providerId: frozenConfig.providerId,
+            modelId: frozenConfig.modelId,
+            protocol: frozenConfig.protocol.type,
+            ...(frozenConfig.thinkingMode !== undefined ? { thinkingMode: frozenConfig.thinkingMode } : {}),
             status,
             ...(finalUsage ? { usage: finalUsage } : {}),
             startedAt,

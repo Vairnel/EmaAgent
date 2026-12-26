@@ -2,6 +2,9 @@
   "name": "@ema-agent/rerank",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -20,9 +23,6 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests --maxWorkers=1 --minWorkers=1",
     "clean": "rimraf dist"
-  },
-  "dependencies": {
-    "@ema-agent/providers": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

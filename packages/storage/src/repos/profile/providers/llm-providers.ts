@@ -1,11 +1,11 @@
 import { and, asc, eq } from 'drizzle-orm';
-import type { Database } from '../../engine/database.js';
+import type { Database } from '../../../engine/database.js';
 import {
   llmProvidersTable,
   type LLMProviderAuthTypeColumn,
   type LLMProviderProtocolColumn,
   type NewLLMProviderRow,
-} from '../../schemas/profile/llm-providers.js';
+} from '../../../schemas/profile/providers/llm-providers.js';
 
 /** Explicit business column projection; SQL-only created_at and updated_at are intentionally excluded. */
 const LLM_PROVIDER_COLUMNS = {

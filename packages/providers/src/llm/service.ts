@@ -10,7 +10,18 @@ import {
 } from '@ema-agent/llm';
 import type { Database } from '@ema-agent/storage';
 import { ProviderError } from '../errors.js';
-import type { ProviderAuth, ProviderValidationResult } from '../types.js';
+import type { ProviderValidationResult } from '../types.js';
+import {
+  assertPositiveInteger,
+  assertValidBaseUrl,
+  assertValidProviderId,
+  normalizeExtraBody,
+  normalizeHeaders,
+  normalizeOptionalText,
+  normalizeProviderAuth,
+  normalizeProviderName,
+  resolveAuthSecret,
+} from '../validation/index.js';
 import {
   fetchDevModels,
   findDevModel,
@@ -23,7 +34,6 @@ import {
 } from './providers/index.js';
 import {
   fetchRemoteModels as fetchRemoteModelsFromApi,
-  resolveProviderSecret,
   validateLLMProvider,
   type RemoteModel,
 } from './remote.js';
@@ -38,9 +48,6 @@ import type {
 } from './types.js';
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
-const MAX_ID_LENGTH = 64;
-const MAX_NAME_LENGTH = 120;
-const MAX_BASE_URL_LENGTH = 2_048;
 
 /** Single in-memory slot per provider combining the active LLMProvider snapshot and its fast model lookup map. */
 interface LLMProviderRecord {
@@ -49,99 +56,12 @@ interface LLMProviderRecord {
   models: Map<string, LLMModel>;
 }
 
-function assertValidProviderId(id: string): void {
-  // Lowercase only so custom IDs such as "OpenAI" can never visually collide with built-in IDs such as "openai".
-  if (!/^[a-z0-9][a-z0-9-_]{0,63}$/u.test(id) || id.length > MAX_ID_LENGTH) {
-    throw new ProviderError(
-      'provider/invalid_config',
-      'Provider id must start with a lowercase letter or digit and contain at most 64 lowercase letters, digits, hyphens, or underscores',
-    );
-  }
-}
-
-function normalizeName(name: string): string {
-  const trimmed = name.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_NAME_LENGTH) {
-    throw new ProviderError('provider/invalid_config', 'Provider name must be non-empty and at most 120 characters');
-  }
-  return trimmed;
-}
-
-function normalizeOptionalString(value: string | null | undefined): string | undefined {
-  if (value === null || value === undefined) return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function assertValidBaseUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_BASE_URL_LENGTH) {
-    throw new ProviderError('provider/invalid_config', 'Provider baseUrl must be a non-empty HTTP(S) URL');
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new ProviderError('provider/invalid_config', `Invalid provider baseUrl: ${trimmed}`);
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new ProviderError('provider/invalid_config', 'Provider baseUrl must use http or https');
-  }
-  return trimmed;
-}
-
 function normalizeProtocol(protocol: LLMProtocol): LLMProtocol {
   const baseUrl = assertValidBaseUrl(protocol.baseUrl);
   if (protocol.type === 'anthropic' && protocol.apiVersion.trim().length === 0) {
     throw new ProviderError('provider/invalid_config', 'Anthropic protocol requires a non-empty apiVersion');
   }
   return { ...protocol, baseUrl };
-}
-
-function normalizeHeaders(
-  headers: Readonly<Record<string, string>> | null | undefined,
-): Readonly<Record<string, string>> | undefined {
-  if (!headers) return undefined;
-  const normalized: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    const trimmedKey = key.trim();
-    if (!trimmedKey) {
-      throw new ProviderError('provider/invalid_config', 'Custom header name cannot be empty');
-    }
-    normalized[trimmedKey] = value;
-  }
-  return Object.keys(normalized).length > 0 ? normalized : undefined;
-}
-
-function normalizeExtraBody(
-  extraBody: Readonly<Record<string, unknown>> | null | undefined,
-): Readonly<Record<string, unknown>> | undefined {
-  if (!extraBody) return undefined;
-  return Object.keys(extraBody).length > 0 ? { ...extraBody } : undefined;
-}
-
-function normalizeAuth(auth: ProviderAuth): ProviderAuth {
-  switch (auth.type) {
-    case 'none':
-      return { type: 'none' };
-    case 'api_key':
-      return { type: 'api_key', apiKey: auth.apiKey.trim() };
-    case 'oauth':
-      return {
-        type: 'oauth',
-        accessToken: auth.accessToken.trim(),
-        refreshToken: auth.refreshToken.trim(),
-        expiresAt: auth.expiresAt,
-        ...(auth.accountId?.trim() ? { accountId: auth.accountId.trim() } : {}),
-      };
-  }
-}
-
-function assertPositiveInteger(value: number, fieldName: string): number {
-  if (!Number.isInteger(value) || value <= 0) {
-    throw new ProviderError('provider/invalid_config', `${fieldName} must be a positive integer`);
-  }
-  return value;
 }
 
 function applyDevModel(model: LLMModel, devId: string): LLMModel | undefined {
@@ -253,18 +173,18 @@ export class LLMProviderService {
     }
 
     const template = resolveLLMProviderTemplate(data.id);
-    const icon = normalizeOptionalString(data.icon);
-    const devId = normalizeOptionalString(data.devId);
+    const icon = normalizeOptionalText(data.icon);
+    const devId = normalizeOptionalText(data.devId);
     const headers = normalizeHeaders(data.headers);
     const extraBody = normalizeExtraBody(data.extraBody);
 
     const provider: LLMProvider = {
       id: data.id,
-      name: normalizeName(data.name),
+      name: normalizeProviderName(data.name),
       ...(icon ? { icon } : {}),
       ...(devId ? { devId } : {}),
       isBuiltin: false,
-      auth: normalizeAuth(data.auth),
+      auth: normalizeProviderAuth(data.auth),
       ...(headers ? { headers } : {}),
       ...(extraBody ? { extraBody } : {}),
       protocol: normalizeProtocol(data.protocol),
@@ -289,10 +209,10 @@ export class LLMProviderService {
       );
     }
 
-    const name = data.name === undefined ? current.name : normalizeName(data.name);
-    const icon = data.icon === undefined ? current.icon : normalizeOptionalString(data.icon);
-    const devId = data.devId === undefined ? current.devId : normalizeOptionalString(data.devId);
-    const auth = data.auth === undefined ? current.auth : normalizeAuth(data.auth);
+    const name = data.name === undefined ? current.name : normalizeProviderName(data.name);
+    const icon = data.icon === undefined ? current.icon : normalizeOptionalText(data.icon);
+    const devId = data.devId === undefined ? current.devId : normalizeOptionalText(data.devId);
+    const auth = data.auth === undefined ? current.auth : normalizeProviderAuth(data.auth);
     const protocol = data.protocol === undefined ? current.protocol : normalizeProtocol(data.protocol);
     const headers = data.headers === undefined ? current.headers : normalizeHeaders(data.headers);
     const extraBody = data.extraBody === undefined ? current.extraBody : normalizeExtraBody(data.extraBody);
@@ -376,7 +296,7 @@ export class LLMProviderService {
     const maxOutput = data.maxOutput === undefined
       ? undefined
       : assertPositiveInteger(data.maxOutput, 'maxOutput');
-    const name = normalizeOptionalString(data.name);
+    const name = normalizeOptionalText(data.name);
 
     const model: LLMModel = {
       id: modelId,
@@ -407,7 +327,7 @@ export class LLMProviderService {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 
-    const name = data.name === undefined ? existing.name : normalizeOptionalString(data.name);
+    const name = data.name === undefined ? existing.name : normalizeOptionalText(data.name);
     const contextWindow = data.contextWindow === undefined
       ? existing.contextWindow
       : assertPositiveInteger(data.contextWindow, 'contextWindow');
@@ -583,7 +503,7 @@ export class LLMProviderService {
       throw new ProviderError('provider/invalid_config', 'Model id cannot be empty');
     }
 
-    const secret = resolveProviderSecret(provider);
+    const secret = resolveAuthSecret(provider.id, provider.auth);
     const effectiveThinkingMode: ThinkingMode = thinkingMode ?? 'auto';
     const vendorThinkingBody = provider.protocol.type === 'completions'
       ? provider.buildThinkingBody?.('completions', effectiveThinkingMode)

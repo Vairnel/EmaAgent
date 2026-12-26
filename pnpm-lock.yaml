@@ -795,10 +795,6 @@ importers:
         version: 2.1.9(@types/node@20.19.39)(jsdom@26.1.0(canvas@2.11.2))(msw@2.14.6(@types/node@20.19.39)(typescript@5.9.3))
 
   packages/embed:
-    dependencies:
-      '@ema-agent/providers':
-        specifier: workspace:*
-        version: link:../providers
     devDependencies:
       '@types/node':
         specifier: ^20.0.0
@@ -1081,9 +1077,15 @@ importers:
 
   packages/providers:
     dependencies:
+      '@ema-agent/embed':
+        specifier: workspace:*
+        version: link:../embed
       '@ema-agent/llm':
         specifier: workspace:*
         version: link:../llm
+      '@ema-agent/rerank':
+        specifier: workspace:*
+        version: link:../rerank
       '@ema-agent/storage':
         specifier: workspace:*
         version: link:../storage
@@ -1105,10 +1107,6 @@ importers:
         version: 2.1.9(@types/node@20.19.39)(jsdom@26.1.0(canvas@2.11.2))(msw@2.14.6(@types/node@20.19.39)(typescript@5.9.3))
 
   packages/rerank:
-    dependencies:
-      '@ema-agent/providers':
-        specifier: workspace:*
-        version: link:../providers
     devDependencies:
       '@types/node':
         specifier: ^20.0.0

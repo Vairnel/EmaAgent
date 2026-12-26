@@ -1,45 +1,57 @@
-# Embedding
+# Embed
 
 [中文](README-zh.md)
 
-`@ema-agent/embed` sends batches of text to an Embedding API and returns vectors in the same order as the input. It checks the returned vector count and dimensions, then applies L2 normalization when the vector has a finite, nonzero norm. Zero vectors and vectors whose norm cannot be represented as a finite number are left unchanged.
+`@ema-agent/embed` is the low-level text embedding transport package for EmaAgent. It sends text batches via native `fetch` to OpenAI-compatible or Google Gemini embedding endpoints and returns ordered, L2-normalized vectors.
 
-## Use
+This package has no internal workspace dependencies and no external SDK dependencies. Callers (such as `@ema-agent/providers`) construct an `EmbedConfig` and pass it here. Requires Node >= 22.
+
+## Usage
 
 ```ts
-import { createEmbedCall } from '@ema-agent/embed';
+import { createEmbed, type EmbedConfig } from '@ema-agent/embed';
 
-const embed = createEmbedCall({
-  protocol: 'openai-embed',
-  baseUrl: 'http://127.0.0.1:8080/v1',
-}, 'embedding-model');
+const config: EmbedConfig = {
+  providerId: 'openai',
+  modelId: 'text-embedding-3-small',
+  protocol: {
+    type: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+  },
+  apiKey,
+};
 
-const result = await embed({ texts: ['First passage', 'Second passage'] });
-// result.embeddings[0] belongs to the first text.
-// result.dim is the number of components in each vector.
+const embed = createEmbed(config);
+const result = await embed({
+  texts: ['First passage', 'Second passage'],
+  signal,
+  onUsage: (detail) => {
+    // Runs once in finally with providerId, modelId, protocol, status, durationMs, errorCode, and usage.
+  },
+});
+// result.embeddings[0] corresponds to texts[0]; result.dim is the shared vector dimension.
 ```
 
-The model and protocol are selected when the call is created. Each call accepts `texts` and an optional `signal`. An empty batch returns `{ embeddings: [], dim: 0 }` without a request; an empty text inside a nonempty batch is rejected.
+## Protocols
 
-| Protocol | Request | Default base URL |
-| --- | --- | --- |
-| `openai-embed` | `POST /embeddings` with float output | `https://api.openai.com/v1` |
-| `gemini-embed` | `POST /models/{modelId}:batchEmbedContents` | `https://generativelanguage.googleapis.com/v1beta` |
+| Protocol | Endpoint | Auth Header | Notes |
+| --- | --- | --- | --- |
+| `openai` | `POST ${baseUrl}/embeddings` | `Authorization: Bearer <apiKey>` | Restores input order by `item.index`; merges `config.extraBody` last onto the request body; reads `usage.prompt_tokens` |
+| `gemini` | `POST ${baseUrl}/${apiVersion}/models/${modelId}:batchEmbedContents` | `x-goog-api-key: <apiKey>` | Merges `config.extraBody` onto each `requests[i]` entry (for example `taskType` or `outputDimensionality`) |
 
-A configured `baseUrl` replaces the default. OpenAI-compatible responses are reordered by their `index`; Gemini responses retain their returned order. Both paths check that every input has one finite-valued vector of the same positive dimension.
+## Core Contracts
 
-`usage.inputTokens` is included when the OpenAI-compatible response supplies a valid `prompt_tokens`. The Gemini implementation currently returns vectors without usage. Missing usage is not estimated here.
+- **Empty batch short-circuit**: `texts: []` returns `{ embeddings: [], dim: 0 }` without making an HTTP call or invoking `onUsage`. Empty strings inside a non-empty batch throw `EmbedError('embed/invalid_request')`.
+- **Dimension check and L2 normalization**: Every vector in a non-empty response must share the same positive dimension and contain only finite numbers. Vectors with a finite nonzero L2 norm are normalized; zero vectors are left unchanged.
+- **Timeout and cancellation**: Enforces `EMBED_REQUEST_TIMEOUT_MS` (60,000 ms) combined with optional `request.signal`. Timeouts raise `embed/timeout` (`status: 'failed'`); caller aborts raise `embed/aborted` (`status: 'cancelled'`).
+- **Usage delivery**: `request.onUsage` fires once in `finally` with `EmbedUsageDetail` (`providerId`, `modelId`, `protocol`, `status`, `startedAt`, `durationMs`, optional `errorCode`, optional `usage`). Errors thrown inside `onUsage` are caught so accounting never fails a completed call.
 
-## How the application uses it
-
-Server [composition/narrative.ts](../../apps/server/src/composition/narrative.ts) reads the `narrative-embed` binding, resolves its provider connection, creates a `CallEmbed`, and records the returned usage. [Narrative recall](../narrative/pipeline/recall.ts) submits query texts and matches each returned vector to its text. Narrative also checks the dimension required by its bundled assets. Provider health checks use the same API entry point with a small test input.
-
-Each call makes one HTTP request. The caller supplies cancellation or a timeout through `signal` and decides whether to retry. HTTP failures and malformed responses raise `EmbeddingError` with a code, an optional HTTP status, and an optional cause. Network and cancellation errors from `fetch` propagate as received. HTTP error messages include at most 500 characters of the provider's response body.
-
-Implementation starts at [embeddingModel.ts](embeddingModel.ts); the two files in [protocols](protocols) build and read the HTTP requests.
+## Verify
 
 ```sh
+pnpm --filter @ema-agent/embed build
+pnpm --filter @ema-agent/embed typecheck
 pnpm --filter @ema-agent/embed test
 ```
 
-Tests replace `fetch` to inspect request URLs and headers, input ordering, response validation, normalization, and empty batches. They do not contact a paid provider.
+Tests mock `globalThis.fetch` and do not make live network or paid API calls.

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ProviderError } from '../errors.js';
 import type { ProviderValidationResult } from '../types.js';
+import { resolveAuthSecret } from '../validation/index.js';
 import type { LLMProvider } from './types.js';
 
 const REMOTE_MODELS_TIMEOUT_MS = 15_000;
@@ -66,30 +67,8 @@ function stripTrailingSlashes(url: string): string {
   return url.replace(/\/+$/u, '');
 }
 
-/** Extracts the bearer/API token required for network calls. Returns undefined only when auth.type === 'none'. */
-export function resolveProviderSecret(provider: LLMProvider): string | undefined {
-  switch (provider.auth.type) {
-    case 'none':
-      return undefined;
-    case 'api_key': {
-      const token = provider.auth.apiKey.trim();
-      if (!token) {
-        throw new ProviderError('provider/credential_missing', `Provider "${provider.id}" is missing an API key`);
-      }
-      return token;
-    }
-    case 'oauth': {
-      const token = provider.auth.accessToken.trim();
-      if (!token) {
-        throw new ProviderError('provider/credential_missing', `Provider "${provider.id}" is missing an OAuth access token`);
-      }
-      return token;
-    }
-  }
-}
-
 function buildModelsEndpoint(provider: LLMProvider): EndpointRequest {
-  const secret = resolveProviderSecret(provider);
+  const secret = resolveAuthSecret(provider.id, provider.auth);
   const customHeaders = provider.headers ? { ...provider.headers } : {};
   const baseUrl = stripTrailingSlashes(provider.protocol.baseUrl);
 

@@ -2,46 +2,49 @@
 
 [English](README.md)
 
-`@ema-agent/rerank` 把查询和候选文本交给 Rerank API, 返回文档下标与供应商分数, 按分数从高到低排列.
+`@ema-agent/rerank` 是 EmaAgent 底层的文档重排 (Rerank) 传输包. 它直接通过 Node 原生 `fetch` 调用通用的 `POST ${baseUrl}/rerank` 接口 (兼容 Cohere, SiliconFlow, Jina, DashScope 兼容端点, TEI 和 vLLM), 返回按分数降序排列的候选文档原始下标与得分.
 
-## 使用
+本包没有任何内部工作区依赖和第三方 SDK 依赖. 运行要求 Node >= 22.
+
+## 使用方式
 
 ```ts
-import { createRerankCall } from '@ema-agent/rerank';
+import { createRerank, type RerankConfig } from '@ema-agent/rerank';
 
-const rerank = createRerankCall({
-  protocol: 'cohere-rerank',
-  baseUrl: 'http://127.0.0.1:8080/v2',
-}, 'rerank-model');
+const config: RerankConfig = {
+  providerId: 'siliconflow',
+  modelId: 'BAAI/bge-reranker-v2-m3',
+  baseUrl: 'https://api.siliconflow.cn/v1',
+  apiKey,
+};
 
+const rerank = createRerank(config);
 const result = await rerank({
   query: 'How does the story end?',
   documents: ['First candidate', 'Second candidate'],
   topK: 2,
+  signal,
+  onUsage: (detail) => {
+    // 每次非空请求结束时在 finally 里只触发一次, 含 providerId, modelId, status, durationMs, errorCode 和 usage.
+  },
 });
-// Each result.index points into the original documents array.
+// 每个 item.index 指向原始 request.documents 数组的下标.
 ```
 
-创建时选定模型和协议. 每次调用传入 `query`, `documents`, 可选的 `topK` 和 `signal`. `topK` 默认最多取 5 条, 超过候选数量时使用候选数量. 空候选集直接返回 `{ results: [] }`, 不发请求, 但查询仍然不能是空白文本.
+## 核心约定
 
-`cohere-rerank` 向 `POST /rerank` 提交 `model`, `query`, `documents` 和 `top_n`. 默认地址为 `https://api.cohere.com/v2`, 也可填写兼容服务的地址. 有 API Key 时通过 Bearer 请求头传递.
+- **单一通用协议**: 固定发 `POST ${baseUrl}/rerank` (`{ model, query, documents, top_n }`, 最后合入可选 `config.extraBody`), 配置了 `apiKey` 时附带 `Authorization: Bearer <apiKey>`.
+- **空文档与 `topK`**: 拒绝空白 `query`. `documents` 为空时直接返回 `{ results: [] }`, 不发 HTTP 请求也不触发 `onUsage`. `topK` 默认取 `Math.min(5, documents.length)` 且不超过文档数量.
+- **保留原始分数与严格校验**: 同时兼容 `relevance_score` 和 `score`, 保持供应商原始分数尺度不做批内归一化; 拒绝越界/重复下标, 非有限分数或超出上限的条数; 同分时按原文档下标顺序稳定排列.
+- **Token 用量与 `search_units` 隔离**: 读取 `meta.tokens.input_tokens` (及可选 `output_tokens`), 缺失时回退到 `usage.total_tokens`, 绝不将 `meta.billed_units.search_units` 当作 Token 数.
+- **超时, 取消与 `onUsage`**: 内置默认超时 `RERANK_REQUEST_TIMEOUT_MS` (60,000 ms), 与外部 `request.signal` 合并 (`rerank/timeout` 记为 `'failed'`, 调用方取消记为 `rerank/aborted` / `'cancelled'`). `request.onUsage` 在 `finally` 中带异常捕获执行一次, 记账失败不影响重排结果.
 
-响应接受 `relevance_score` 或 `score`. 下标必须在原候选数组范围内且不重复, 分数必须有限, 结果数量不能超过请求上限. 同分时按原文档下标排列.
-
-分数保留供应商原始范围. 如果每批都按最高分和最低分重新换算, 同一文档能否达到阈值就会受到其他候选的影响.
-
-## 用量, 失败与应用调用
-
-Token 用量读取 `meta.tokens.input_tokens` 和可选的 `output_tokens`. 兼容响应只有 `usage.total_tokens` 时, 把它作为输入处理量. 未报告时保持缺失, `billed_units.search_units` 不当作 Token 数量.
-
-每次调用只发一个请求. 调用方通过 `signal` 控制取消和超时, 并决定是否重试. HTTP 失败或响应格式不正确时抛 `RerankError`, 带错误码, 可附 HTTP 状态码和原因. `fetch` 的网络与取消错误原样抛出. HTTP 错误信息最多包含供应商响应正文的 500 个字符.
-
-Server 的 [composition/narrative.ts](../../apps/server/src/composition/narrative.ts) 根据 `narrative-rerank` 绑定创建调用函数并记录用量. [Narrative recall](../narrative/pipeline/recall.ts) 提交原查询和候选段落正文, 再根据返回下标选取段落. 供应商探活也使用 `createRerankCall`.
-
-[reranker.ts](reranker.ts) 处理输入检查, 排序和结果检查, [protocols/cohere.ts](protocols/cohere.ts) 处理 HTTP 格式.
+## 本地验证
 
 ```sh
+pnpm --filter @ema-agent/rerank build
+pnpm --filter @ema-agent/rerank typecheck
 pnpm --filter @ema-agent/rerank test
 ```
 
-测试替换 `fetch`, 检查原始分数, 同分排序, 重复下标拒绝, 空候选集, 以及失败后不会自动重发请求.
+单元测试通过拦截 `globalThis.fetch` 运行, 不会发起真实网络或付费 API 调用.

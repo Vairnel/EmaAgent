@@ -1,4 +1,4 @@
--- Profile database schema v1: LLM provider configuration, persisted models, and OAuth credentials.
+-- Profile database schema v1: provider configurations, persisted models, and OAuth credentials.
 -- Foreign keys are intentionally omitted across all tables; cross-table checks and cascading deletes
 -- are performed explicitly inside business store transactions.
 
@@ -42,6 +42,55 @@ CREATE TABLE llm_models (
   supports_temperature INTEGER NOT NULL DEFAULT 1 CHECK (supports_temperature IN (0, 1)),
   created_at           INTEGER NOT NULL,
   updated_at           INTEGER NOT NULL,
+  PRIMARY KEY (provider_id, id)
+);
+
+CREATE TABLE embed_providers (
+  provider_id          TEXT    PRIMARY KEY,
+  protocol             TEXT    NOT NULL CHECK (protocol IN ('openai', 'gemini')),
+  name                 TEXT    NOT NULL,
+  icon                 TEXT,
+  auth_type            TEXT    NOT NULL CHECK (auth_type IN ('none', 'api_key', 'oauth')),
+  api_key              TEXT,
+  base_url             TEXT    NOT NULL,
+  headers_json         TEXT,
+  extra_body_json      TEXT,
+  protocol_params_json TEXT    NOT NULL,
+  created_at           INTEGER NOT NULL,
+  updated_at           INTEGER NOT NULL
+);
+
+CREATE TABLE embed_models (
+  provider_id TEXT    NOT NULL,
+  id          TEXT    NOT NULL,
+  name        TEXT,
+  enabled     INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  dim         INTEGER NOT NULL CHECK (dim > 0),
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  PRIMARY KEY (provider_id, id)
+);
+
+CREATE TABLE rerank_providers (
+  provider_id     TEXT    PRIMARY KEY,
+  name            TEXT    NOT NULL,
+  icon            TEXT,
+  auth_type       TEXT    NOT NULL CHECK (auth_type IN ('none', 'api_key', 'oauth')),
+  api_key         TEXT,
+  base_url        TEXT    NOT NULL,
+  headers_json    TEXT,
+  extra_body_json TEXT,
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+
+CREATE TABLE rerank_models (
+  provider_id TEXT    NOT NULL,
+  id          TEXT    NOT NULL,
+  name        TEXT,
+  enabled     INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
   PRIMARY KEY (provider_id, id)
 );
 

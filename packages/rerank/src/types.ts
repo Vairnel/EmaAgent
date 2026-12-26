@@ -1,39 +1,41 @@
-import type { RerankProtocol } from '@ema-agent/providers';
+import type { RerankTokenUsage, RerankUsageDetail } from './usage.js';
 
-export type { RerankProtocol } from '@ema-agent/providers';
-
-export interface RerankConnection {
-  readonly protocol: RerankProtocol;
-  /** 本地服务或网关可以不需要凭据. */
+/** Static target settings fixed when creating a Rerank handle (POST ${baseUrl}/rerank). */
+export interface RerankConfig {
+  readonly providerId: string;
+  readonly modelId: string;
+  readonly baseUrl: string;
+  /** API key or bearer token. Local servers such as TEI or vLLM may omit it. */
   readonly apiKey?: string;
-  readonly baseUrl?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Merged last onto the POST /rerank JSON body. */
+  readonly extraBody?: Readonly<Record<string, unknown>>;
 }
 
 export interface RerankRequest {
   readonly query: string;
   readonly documents: readonly string[];
-  /** 默认取至多 5 条, 大于 documents 数量时使用文档数量. */
+  /** Defaults to Math.min(5, documents.length) and is capped at documents.length. */
   readonly topK?: number;
   readonly signal?: AbortSignal;
+  /**
+   * Called once in finally after a non-empty rerank request completes, fails, or is cancelled.
+   * Errors thrown inside this callback are caught so accounting failures never break rerank results.
+   */
+  readonly onUsage?: (detail: RerankUsageDetail) => void;
 }
-
-/** 模型和协议在 createRerankCall 时选定. */
-export type CallRerank = (request: RerankRequest) => Promise<RerankResult>;
 
 export interface RerankItem {
-  /** 对应请求 documents 的原始下标, 不是排序后的序号. */
+  /** Original index into request.documents, not the sorted rank position. */
   readonly index: number;
-  /** 保留供应商原始分数, 不按本批次的最高分和最低分重新换算. */
+  /** Raw provider relevance score kept on its original scale without per-batch rescaling. */
   readonly score: number;
-}
-
-/** 供应商报告的处理 Token; 未报告时不估算, 不把 search_units 当 Token. */
-export interface RerankUsage {
-  readonly inputTokens: number;
-  readonly outputTokens?: number;
 }
 
 export interface RerankResult {
   readonly results: readonly RerankItem[];
-  readonly usage?: RerankUsage;
+  readonly usage?: RerankTokenUsage;
 }
+
+/** Reranks candidate documents against a query and returns scored original indices sorted descending. */
+export type Rerank = (request: RerankRequest) => Promise<RerankResult>;

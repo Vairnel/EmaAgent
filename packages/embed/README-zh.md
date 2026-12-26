@@ -1,45 +1,57 @@
-# Embedding
+# Embed
 
 [English](README.md)
 
-`@ema-agent/embed` 把一批文本提交给 Embedding API, 按输入顺序返回向量. 它检查向量数量和维度, 对范数为有限非零值的向量执行 L2 归一化. 零向量以及范数无法表示为有限值的向量保持原值.
+`@ema-agent/embed` 是 EmaAgent 底层的文本向量 (Embedding) 传输包. 它直接通过 Node 原生 `fetch` 调用 OpenAI 兼容或 Google Gemini 向量接口, 返回按输入顺序排列并做过 L2 归一化的向量.
 
-## 使用
+本包没有任何内部工作区依赖和第三方 SDK 依赖, 由调用方 (如 `@ema-agent/providers`) 组装 `EmbedConfig` 后调用. 运行要求 Node >= 22.
+
+## 使用方式
 
 ```ts
-import { createEmbedCall } from '@ema-agent/embed';
+import { createEmbed, type EmbedConfig } from '@ema-agent/embed';
 
-const embed = createEmbedCall({
-  protocol: 'openai-embed',
-  baseUrl: 'http://127.0.0.1:8080/v1',
-}, 'embedding-model');
+const config: EmbedConfig = {
+  providerId: 'openai',
+  modelId: 'text-embedding-3-small',
+  protocol: {
+    type: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+  },
+  apiKey,
+};
 
-const result = await embed({ texts: ['First passage', 'Second passage'] });
-// result.embeddings[0] belongs to the first text.
-// result.dim is the number of components in each vector.
+const embed = createEmbed(config);
+const result = await embed({
+  texts: ['First passage', 'Second passage'],
+  signal,
+  onUsage: (detail) => {
+    // 每次非空请求结束时在 finally 里只触发一次, 含 providerId, modelId, protocol, status, durationMs, errorCode 和 usage.
+  },
+});
+// result.embeddings[0] 对应 texts[0]; result.dim 为所有向量统一的维度.
 ```
 
-创建调用函数时选定模型和协议. 每次调用传入 `texts` 和可选的 `signal`. 空批次直接返回 `{ embeddings: [], dim: 0 }`, 不发请求; 非空批次中出现空文本则报错.
+## 协议对照
 
-| 协议 | 请求 | 默认地址 |
-| --- | --- | --- |
-| `openai-embed` | `POST /embeddings`, 请求 float 输出 | `https://api.openai.com/v1` |
-| `gemini-embed` | `POST /models/{modelId}:batchEmbedContents` | `https://generativelanguage.googleapis.com/v1beta` |
+| 协议 | 请求端点 | 认证请求头 | 说明 |
+| --- | --- | --- | --- |
+| `openai` | `POST ${baseUrl}/embeddings` | `Authorization: Bearer <apiKey>` | 按响应 `item.index` 还原输入顺序; 将 `config.extraBody` 最后合入请求体; 读取 `usage.prompt_tokens` |
+| `gemini` | `POST ${baseUrl}/${apiVersion}/models/${modelId}:batchEmbedContents` | `x-goog-api-key: <apiKey>` | 将 `config.extraBody` 合入每个 `requests[i]` 条目 (如 `taskType` 或 `outputDimensionality`) |
 
-填写 `baseUrl` 后使用该地址. OpenAI 兼容响应按 `index` 还原输入顺序, Gemini 响应保持返回顺序. 两条路径都会检查每个输入都有一个向量, 数值有限且维度一致, 维度必须为正数.
+## 核心约定
 
-OpenAI 兼容响应提供有效的 `prompt_tokens` 时返回 `usage.inputTokens`. 当前 Gemini 实现只返回向量, 不返回用量. 供应商未报告用量时, 本包不补估算值.
+- **空批次短路**: `texts: []` 直接返回 `{ embeddings: [], dim: 0 }`, 不发 HTTP 请求也不触发 `onUsage`. 非空批次内包含空字符串会抛出 `EmbedError('embed/invalid_request')`.
+- **维度校验与 L2 归一化**: 校验返回向量数与输入数一致, 所有向量拥有相同正维度且全为有限数; 有限非零范数向量做 L2 归一化, 零向量保持原样.
+- **超时与取消分离**: 内置默认超时 `EMBED_REQUEST_TIMEOUT_MS` (60,000 ms), 与外部 `request.signal` 合并. 超时归类为 `embed/timeout` (`status: 'failed'`), 调用方取消归类为 `embed/aborted` (`status: 'cancelled'`).
+- **用量回调**: `request.onUsage` 在 `finally` 中只调用一次并交付 `EmbedUsageDetail` (`providerId`, `modelId`, `protocol`, `status`, `startedAt`, `durationMs`, 可选 `errorCode`, 可选 `usage`). 回调内抛出的异常会被捕获, 不影响已完成的调用结果.
 
-## 应用中的调用
-
-Server 的 [composition/narrative.ts](../../apps/server/src/composition/narrative.ts) 读取 `narrative-embed` 绑定, 解析供应商连接, 创建 `CallEmbed`, 并记录返回的用量. [Narrative recall](../narrative/pipeline/recall.ts) 提交查询文本, 把返回向量对应到各条文本, 另行检查剧情资产要求的维度. 供应商探活也使用同一入口提交少量测试文本.
-
-每次调用只发一个 HTTP 请求. 调用方用 `signal` 控制取消和超时, 并决定是否重试. HTTP 失败或响应格式不正确时抛 `EmbeddingError`, 带错误码, 可附 HTTP 状态码和原因. `fetch` 的网络与取消错误原样抛出. HTTP 错误信息最多包含供应商响应正文的 500 个字符.
-
-实现从 [embeddingModel.ts](embeddingModel.ts) 看起, [protocols](protocols) 中的两个文件分别组装请求和读取响应.
+## 本地验证
 
 ```sh
+pnpm --filter @ema-agent/embed build
+pnpm --filter @ema-agent/embed typecheck
 pnpm --filter @ema-agent/embed test
 ```
 
-测试替换 `fetch`, 检查请求地址和请求头, 输入顺序, 响应校验, 归一化和空批次, 不访问付费供应商.
+单元测试通过拦截 `globalThis.fetch` 运行, 不会发起真实网络或付费 API 调用.

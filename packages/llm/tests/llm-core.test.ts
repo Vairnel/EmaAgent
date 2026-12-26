@@ -219,7 +219,7 @@ describe('llm core contracts', () => {
 
   it('delivers usage once on done and reports onUsage for completed, failed, aborted, early-break, and throwing callbacks', async () => {
     const details: LLMUsageDetail[] = [];
-    const streamLLM = createLLMStream(BASE_CONFIG);
+    const streamLLM = createLLMStream({ ...BASE_CONFIG, thinkingMode: 'high' });
 
     // 1. Completed stream: usage rides on done event, never as a separate stream event.
     mockCompletionsCreate.mockResolvedValueOnce(chunksOf([
@@ -238,6 +238,10 @@ describe('llm core contracts', () => {
       { type: 'done', stopReason: 'stop', usage: { inputTokens: 10, outputTokens: 3 } },
     ]);
     expect(details[0]).toMatchObject({
+      providerId: 'openai',
+      modelId: 'gpt-5',
+      protocol: 'completions',
+      thinkingMode: 'high',
       status: 'completed',
       usage: { inputTokens: 10, outputTokens: 3 },
     });

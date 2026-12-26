@@ -55,6 +55,10 @@ db.close();
 | --- | --- | --- | --- | --- |
 | `profile` | `llm_providers` | `LLMProvidersRepo` | `(provider_id, protocol)`; partial unique index `idx_llm_providers_one_active` (`WHERE is_active = 1`) | Inactive rows preserve per-protocol URLs and parameters; `setActiveProtocol` clears the old active row first in a transaction |
 | `profile` | `llm_models` | `LLMModelsRepo` | `(provider_id, id)`; `context_window > 0`, `source IN ('manual', 'remote')` | Stores manually added/edited models and user-enabled remote models; booleans cover `tools`, `image`, `audio`, `video`, `thinking`, `temperature` |
+| `profile` | `embed_providers` | `EmbedProvidersRepo` | `provider_id`; `protocol IN ('openai', 'gemini')` | Single row per saved embedding provider (untouched built-ins stay in code defaults) |
+| `profile` | `embed_models` | `EmbedModelsRepo` | `(provider_id, id)`; `dim > 0` | Manually configured embedding models with declared vector dimension |
+| `profile` | `rerank_providers` | `RerankProvidersRepo` | `provider_id` | Single row per saved rerank provider (single `POST /rerank` protocol, no `protocol` column) |
+| `profile` | `rerank_models` | `RerankModelsRepo` | `(provider_id, id)` | Manually configured rerank models |
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | Stores OAuth access/refresh tokens separately from provider protocol rows |
 
 ## Core Contracts

@@ -1,4 +1,5 @@
 import type { LLMErrorCode } from './errors.js';
+import type { LLMProtocolType, ThinkingMode } from './types.js';
 
 /** Execution outcome of one model call, tracked separately from LLMStopReason. */
 export type LLMCallStatus = 'completed' | 'failed' | 'cancelled';
@@ -13,6 +14,10 @@ export interface LLMTokenUsage {
 
 /** Full usage and outcome detail delivered to LLMRequest.onUsage once a model call terminates. */
 export interface LLMUsageDetail {
+  readonly providerId: string;
+  readonly modelId: string;
+  readonly protocol: LLMProtocolType;
+  readonly thinkingMode?: ThinkingMode;
   readonly status: LLMCallStatus;
   readonly usage?: LLMTokenUsage;
   readonly startedAt: number;

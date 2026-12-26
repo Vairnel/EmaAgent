@@ -55,6 +55,10 @@ db.close();
 | --- | --- | --- | --- | --- |
 | `profile` | `llm_providers` | `LLMProvidersRepo` | `(provider_id, protocol)`; 部分唯一索引 `idx_llm_providers_one_active` (`WHERE is_active = 1`) | 非激活行保留该协议下的 URL 与参数; `setActiveProtocol` 在事务内先清除旧激活标记再激活目标行 |
 | `profile` | `llm_models` | `LLMModelsRepo` | `(provider_id, id)`; `context_window > 0`, `source IN ('manual', 'remote')` | 只持久化手填/编辑过的模型和用户开启的远端模型; 布尔能力列覆盖 `tools`, `image`, `audio`, `video`, `thinking`, `temperature` |
+| `profile` | `embed_providers` | `EmbedProvidersRepo` | `provider_id`; `protocol IN ('openai', 'gemini')` | 每个改过或自定义的向量供应商占一行 (未改过的内置默认值不入库) |
+| `profile` | `embed_models` | `EmbedModelsRepo` | `(provider_id, id)`; `dim > 0` | 手填的向量模型及其声明维度 |
+| `profile` | `rerank_providers` | `RerankProvidersRepo` | `provider_id` | 每个改过或自定义的重排供应商占一行 (单一 `POST /rerank` 协议, 无 `protocol` 列) |
+| `profile` | `rerank_models` | `RerankModelsRepo` | `(provider_id, id)` | 手填的重排模型 |
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | 单独存储每个供应商的 OAuth 访问与刷新凭证 |
 
 ## 核心约定

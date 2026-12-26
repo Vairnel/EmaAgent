@@ -70,7 +70,7 @@ const completion = await completeLLM(request);
 - **懒初始化, 客户端复用与零重试**: 工厂创建时浅拷贝 `config`, 首次请求才按需动态加载对应协议 SDK 并复用客户端 (并发首次请求共用同一次初始化). SDK 内置重试全部关闭 (`maxRetries: 0`), 重试策略交由调用方控制, 避免静默双倍扣费.
 - **5 分钟空闲超时与用户取消分离**: `createLLMStream` 统一维护 `STREAM_IDLE_TIMEOUT_MS` (300,000 ms), 只在等待模型 API 吐出下一事件期间计时, 不算调用方处理事件的耗时. 超时抛出 `LLMIncompleteStreamError` (`status: 'failed'`); 触发 `request.signal` 或提前 `break` 退出迭代记为 `status: 'cancelled'`.
 - **结束原因**: `LLMStopReason` 固定为 `'stop' | 'tool_call' | 'max_tokens' | 'content_filter'`.
-- **用量上报**: 流事件只在终态 `'done'` 上带一次最终累计的 `LLMTokenUsage` (不再有独立的 `'usage'` 流事件). `request.onUsage` 在 `finally` 中只调用一次并交付 `LLMUsageDetail`: 走到 `'done'` 时包含 `usage`, 失败或取消时仍上报 `status`, `durationMs` 和 `errorCode`. 回调内抛出的异常会被捕获, 不影响已完成的回复. `cacheReadInputTokens` 和 `cacheWriteInputTokens` 是 `inputTokens` 的子集.
+- **用量上报**: 流事件只在终态 `'done'` 上带一次最终累计的 `LLMTokenUsage` (不再有独立的 `'usage'` 流事件). `request.onUsage` 在 `finally` 中只调用一次并交付 `LLMUsageDetail` (含 `providerId`, `modelId`, `protocol`, 可选 `thinkingMode`, `status`, `startedAt`, `durationMs`, 可选 `errorCode`, 走到 `'done'` 时含 `usage`). 回调内抛出的异常会被捕获, 不影响已完成的回复. `cacheReadInputTokens` 和 `cacheWriteInputTokens` 是 `inputTokens` 的子集.
 - **历史思考块重放**: 只有当历史助手消息的 `modelIdentity` 与当前 `LLMConfig` 的 `providerId`, `modelId`, `protocol.type` 完全一致时, 才会重放 `ThinkingReplay`; 否则忽略思考块, 正文和工具调用照常保留.
 
 ## 错误分类

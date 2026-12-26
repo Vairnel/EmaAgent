@@ -1,9 +1,9 @@
 import { asc, eq } from 'drizzle-orm';
-import type { Database } from '../../engine/database.js';
+import type { Database } from '../../../engine/database.js';
 import {
   providerOAuthCredentialsTable,
   type NewProviderOAuthCredentialRow,
-} from '../../schemas/profile/provider-oauth-credentials.js';
+} from '../../../schemas/profile/providers/provider-oauth-credentials.js';
 
 /** Explicit business column projection; SQL-only updated_at is intentionally excluded. */
 const PROVIDER_OAUTH_CREDENTIAL_COLUMNS = {

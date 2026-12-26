@@ -1,12 +1,24 @@
-export { LLMProvidersRepo } from './profile/llm-providers.js';
+export { LLMProvidersRepo } from './profile/providers/llm-providers.js';
 export type {
   LLMProviderProtocolFields,
   LLMProviderRow,
   LLMProviderSharedFields,
-} from './profile/llm-providers.js';
+} from './profile/providers/llm-providers.js';
 
-export { LLMModelsRepo } from './profile/llm-models.js';
-export type { LLMModelRow } from './profile/llm-models.js';
+export { LLMModelsRepo } from './profile/providers/llm-models.js';
+export type { LLMModelRow } from './profile/providers/llm-models.js';
 
-export { ProviderOAuthCredentialsRepo } from './profile/provider-oauth-credentials.js';
-export type { ProviderOAuthCredentialRow } from './profile/provider-oauth-credentials.js';
+export { EmbedProvidersRepo } from './profile/providers/embed-providers.js';
+export type { EmbedProviderRow } from './profile/providers/embed-providers.js';
+
+export { EmbedModelsRepo } from './profile/providers/embed-models.js';
+export type { EmbedModelRow } from './profile/providers/embed-models.js';
+
+export { RerankProvidersRepo } from './profile/providers/rerank-providers.js';
+export type { RerankProviderRow } from './profile/providers/rerank-providers.js';
+
+export { RerankModelsRepo } from './profile/providers/rerank-models.js';
+export type { RerankModelRow } from './profile/providers/rerank-models.js';
+
+export { ProviderOAuthCredentialsRepo } from './profile/providers/provider-oauth-credentials.js';
+export type { ProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';

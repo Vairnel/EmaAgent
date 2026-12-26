@@ -1,38 +1,52 @@
-import type { EmbedProtocol } from '@ema-agent/providers';
+import type { EmbedTokenUsage, EmbedUsageDetail } from './usage.js';
 
-export type { EmbedProtocol } from '@ema-agent/providers';
+export type EmbedProtocolType = 'openai' | 'gemini';
 
-export interface EmbeddingConnection {
-  readonly protocol: EmbedProtocol;
-  /** 本地服务或网关可以不需要凭据. */
+/**
+ * Protocol settings for an embedding endpoint.
+ * - 'openai': POST ${baseUrl}/embeddings (used by OpenAI, SiliconFlow, Qwen, Zhipu, Ollama, OpenRouter, etc.)
+ * - 'gemini': POST ${baseUrl}/${apiVersion}/models/${modelId}:batchEmbedContents (native Google Gemini API)
+ */
+export type EmbedProtocol =
+  | {
+      readonly type: 'openai';
+      readonly baseUrl: string;
+    }
+  | {
+      readonly type: 'gemini';
+      readonly baseUrl: string;
+      readonly apiVersion: 'v1beta' | 'v1';
+    };
+
+/** Static target and protocol settings fixed when creating an Embed handle. */
+export interface EmbedConfig<TProtocol extends EmbedProtocol = EmbedProtocol> {
+  readonly providerId: string;
+  readonly modelId: string;
+  readonly protocol: TProtocol;
+  /** API key or bearer token. Local endpoints such as Ollama may omit it. */
   readonly apiKey?: string;
-  readonly baseUrl?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Merged last onto the request payload (for example OpenAI Matryoshka dimensions or Gemini taskType). */
+  readonly extraBody?: Readonly<Record<string, unknown>>;
 }
 
-export interface EmbeddingRequest {
+export interface EmbedRequest {
   readonly texts: readonly string[];
   readonly signal?: AbortSignal;
+  /**
+   * Called once in finally after a non-empty batch completes, fails, or is cancelled.
+   * Errors thrown inside this callback are caught so accounting failures never break embedding results.
+   */
+  readonly onUsage?: (detail: EmbedUsageDetail) => void;
 }
 
-/** 模型和协议在 createEmbedCall 时选定, 每次调用提交一批文本. */
-export type CallEmbed = (request: EmbeddingRequest) => Promise<EmbeddingResult>;
-
-/** 供应商报告的输入 Token 数量. 当前 Gemini 实现不返回此项. */
-export interface EmbeddingUsage {
-  readonly inputTokens: number;
-}
-
-export interface EmbeddingResult {
-  /** 顺序与 texts 一致. 范数为有限非零值时做 L2 归一化, 其余向量保持原值. */
+export interface EmbedResult {
+  /** Vectors in the exact order of request.texts, L2-normalized when the vector has a finite nonzero norm. */
   readonly embeddings: readonly (readonly number[])[];
-  /** 空批次为 0, 非空结果中的每个向量都使用此维度. */
+  /** Zero for empty batches; every vector in a non-empty batch shares this positive dimension. */
   readonly dim: number;
-  readonly usage?: EmbeddingUsage;
+  readonly usage?: EmbedTokenUsage;
 }
 
-/** 协议原始结果, 由公共入口校验数量和维度后归一化. */
-export interface RawEmbeddingResult {
-  readonly embeddings: readonly (readonly number[])[];
-  readonly dim: number;
-  readonly usage?: EmbeddingUsage;
-}
+/** Sends one batch of texts and returns ordered, L2-normalized embedding vectors. */
+export type Embed = (request: EmbedRequest) => Promise<EmbedResult>;

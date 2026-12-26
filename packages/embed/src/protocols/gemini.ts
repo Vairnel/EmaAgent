@@ -1,61 +1,81 @@
-import { EmbeddingError } from '../errors.js';
-import type {
-  EmbeddingConnection,
-  EmbeddingRequest,
-  RawEmbeddingResult,
-} from '../types.js';
+import { EmbedError } from '../errors.js';
+import type { EmbedConfig, EmbedProtocol, EmbedResult } from '../types.js';
 
-export function createGeminiEmbeddingProtocol(
-  connection: EmbeddingConnection,
-  modelId: string,
-): (request: EmbeddingRequest) => Promise<RawEmbeddingResult> {
-  const baseUrl = (
-    connection.baseUrl ?? 'https://generativelanguage.googleapis.com/v1beta'
-  ).replace(/\/+$/, '');
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (connection.apiKey) headers['x-goog-api-key'] = connection.apiKey;
+type GeminiEmbedConfig = EmbedConfig<Extract<EmbedProtocol, { type: 'gemini' }>>;
 
-  return async (request) => {
-    const response = await fetch(`${baseUrl}/models/${modelId}:batchEmbedContents`, {
+export function createGeminiEmbedProtocol(
+  config: GeminiEmbedConfig,
+): (texts: readonly string[], signal: AbortSignal) => Promise<EmbedResult> {
+  const baseUrl = config.protocol.baseUrl.replace(/\/+$/u, '');
+  const versionSuffix = `/${config.protocol.apiVersion}`;
+  const versionedBase = baseUrl.endsWith(versionSuffix) ? baseUrl : `${baseUrl}${versionSuffix}`;
+  const modelName = config.modelId.startsWith('models/')
+    ? config.modelId.slice('models/'.length)
+    : config.modelId;
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...config.headers,
+  };
+  if (config.apiKey) {
+    headers['x-goog-api-key'] = config.apiKey;
+  }
+
+  return async (texts, signal) => {
+    // Gemini batchEmbedContents places per-item options (such as outputDimensionality or taskType) inside each request entry.
+    const body = {
+      requests: texts.map((text) => ({
+        model: `models/${modelName}`,
+        content: { parts: [{ text }] },
+        ...config.extraBody,
+      })),
+    };
+
+    const response = await fetch(`${versionedBase}/models/${encodeURIComponent(modelName)}:batchEmbedContents`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        requests: request.texts.map((text) => ({
-          model: `models/${modelId}`,
-          content: { parts: [{ text }] },
-        })),
-      }),
-      signal: request.signal,
+      body: JSON.stringify(body),
+      signal,
     });
 
-    if (!response.ok) throw await httpError(response);
-    const body = await readJson(response) as { embeddings?: Array<{ values?: number[] }> };
-    if (!Array.isArray(body.embeddings)) {
-      throw new EmbeddingError('embed/invalid_response', 'gemini-embed response is missing embeddings');
+    if (!response.ok) {
+      const excerpt = (await response.text().catch(() => '')).slice(0, 500);
+      throw new EmbedError(
+        'embed/http_error',
+        `gemini embedding API returned HTTP ${response.status}${excerpt ? `: ${excerpt}` : ''}`,
+        response.status,
+      );
     }
-    const embeddings = body.embeddings.map((item) => item.values ?? []);
-    return { embeddings, dim: embeddings[0]?.length ?? 0 };
+
+    let payload: { embeddings?: Array<{ values?: unknown }> };
+    try {
+      payload = await response.json() as { embeddings?: Array<{ values?: unknown }> };
+    } catch (error) {
+      throw new EmbedError(
+        'embed/invalid_response',
+        'gemini embedding API returned invalid JSON',
+        response.status,
+        { cause: error },
+      );
+    }
+
+    if (!Array.isArray(payload.embeddings)) {
+      throw new EmbedError('embed/invalid_response', 'Gemini embedding response is missing embeddings array');
+    }
+
+    const embeddings = payload.embeddings.map((item, index) => {
+      if (!Array.isArray(item.values)) {
+        throw new EmbedError(
+          'embed/invalid_response',
+          `Gemini embedding response at index ${index} is missing values array`,
+        );
+      }
+      return item.values as number[];
+    });
+
+    return {
+      embeddings,
+      dim: embeddings[0]?.length ?? 0,
+    };
   };
-}
-
-async function httpError(response: Response): Promise<EmbeddingError> {
-  const excerpt = (await response.text().catch(() => '')).slice(0, 500);
-  return new EmbeddingError(
-    'embed/http_error',
-    `gemini-embed returned HTTP ${response.status}${excerpt ? `: ${excerpt}` : ''}`,
-    response.status,
-  );
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  try {
-    return await response.json();
-  } catch (error) {
-    throw new EmbeddingError(
-      'embed/invalid_response',
-      'gemini-embed returned invalid JSON',
-      response.status,
-      error,
-    );
-  }
 }

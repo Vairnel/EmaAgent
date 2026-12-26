@@ -31,3 +31,36 @@ export {
 } from './llm/models-dev.js';
 export type { DevModel, DevModelsCache } from './llm/models-dev.js';
 export { LLMProviderService } from './llm/service.js';
+
+export type {
+  CreateEmbedModel,
+  CreateEmbedProvider,
+  EmbedModel,
+  EmbedProvider,
+  EmbedValidationResult,
+  UpdateEmbedModel,
+  UpdateEmbedProvider,
+} from './embed/types.js';
+export {
+  BUILTIN_EMBED_PROVIDERS,
+  findBuiltinEmbedProvider,
+  isBuiltinEmbedProvider,
+  resolveEmbedProviderTemplate,
+} from './embed/providers/index.js';
+export { EmbedProviderService } from './embed/service.js';
+
+export type {
+  CreateRerankModel,
+  CreateRerankProvider,
+  RerankModel,
+  RerankProvider,
+  UpdateRerankModel,
+  UpdateRerankProvider,
+} from './rerank/types.js';
+export {
+  BUILTIN_RERANK_PROVIDERS,
+  findBuiltinRerankProvider,
+  isBuiltinRerankProvider,
+  resolveRerankProviderTemplate,
+} from './rerank/providers/index.js';
+export { RerankProviderService } from './rerank/service.js';

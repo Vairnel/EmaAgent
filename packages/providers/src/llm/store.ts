@@ -9,9 +9,14 @@ import {
   type LLMProviderSharedFields,
   type NewLLMModelRow,
   type NewLLMProviderRow,
-  type ProviderOAuthCredentialRow,
 } from '@ema-agent/storage';
 import { ProviderError } from '../errors.js';
+import {
+  deserializeProviderAuth,
+  parseJsonRecord,
+  parseStringRecord,
+  serializeOptionalJson,
+} from '../serialization.js';
 import type { ProviderAuth } from '../types.js';
 import { isBuiltinLLMProvider, resolveLLMProviderTemplate } from './providers/index.js';
 import type { LLMModel, LLMProvider } from './types.js';
@@ -20,36 +25,6 @@ import type { LLMModel, LLMProvider } from './types.js';
 export interface StoredLLMProviders {
   readonly savedProviders: ReadonlyMap<string, LLMProvider>;
   readonly savedModelsByProvider: ReadonlyMap<string, Map<string, LLMModel>>;
-}
-
-function serializeOptionalJson(value: Readonly<Record<string, unknown>> | undefined): string | null {
-  if (!value || Object.keys(value).length === 0) return null;
-  return JSON.stringify(value);
-}
-
-function parseJsonRecord(raw: string | null): Record<string, unknown> | undefined {
-  if (!raw) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Ignore corrupted optional JSON fields rather than crashing provider hydration.
-  }
-  return undefined;
-}
-
-function parseStringRecord(raw: string | null): Record<string, string> | undefined {
-  const parsed = parseJsonRecord(raw);
-  if (!parsed) return undefined;
-  const result: Record<string, string> = {};
-  for (const [key, value] of Object.entries(parsed)) {
-    if (typeof value === 'string') {
-      result[key] = value;
-    }
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 /** Encodes only the protocol-specific options into protocol_params_json (type and baseUrl live in dedicated SQL columns). */
@@ -143,26 +118,6 @@ function deserializeProtocol(row: LLMProviderRow, template: LLMProvider): LLMPro
         apiVersion,
       };
     }
-  }
-}
-
-function deserializeAuth(
-  row: LLMProviderRow,
-  oauthRow: ProviderOAuthCredentialRow | undefined,
-): ProviderAuth {
-  switch (row.authType) {
-    case 'none':
-      return { type: 'none' };
-    case 'api_key':
-      return { type: 'api_key', apiKey: row.apiKey ?? '' };
-    case 'oauth':
-      return {
-        type: 'oauth',
-        accessToken: oauthRow?.accessToken ?? '',
-        refreshToken: oauthRow?.refreshToken ?? '',
-        expiresAt: oauthRow?.expiresAt ?? 0,
-        ...(oauthRow?.accountId ? { accountId: oauthRow.accountId } : {}),
-      };
   }
 }
 
@@ -270,7 +225,7 @@ export class LLMProviderStore {
         ...(row.icon !== null ? { icon: row.icon } : {}),
         ...(row.devId !== null ? { devId: row.devId } : {}),
         isBuiltin: isBuiltinLLMProvider(row.providerId),
-        auth: deserializeAuth(row, oauthByProvider.get(row.providerId)),
+        auth: deserializeProviderAuth(row.authType, row.apiKey, oauthByProvider.get(row.providerId)),
         ...(headers ? { headers } : {}),
         ...(extraBody ? { extraBody } : {}),
         protocol: deserializeProtocol(row, template),

@@ -1,9 +1,9 @@
 import { and, asc, eq } from 'drizzle-orm';
-import type { Database } from '../../engine/database.js';
+import type { Database } from '../../../engine/database.js';
 import {
   llmModelsTable,
   type NewLLMModelRow,
-} from '../../schemas/profile/llm-models.js';
+} from '../../../schemas/profile/providers/llm-models.js';
 
 /** Explicit business column projection; SQL-only created_at and updated_at are intentionally excluded. */
 const LLM_MODEL_COLUMNS = {

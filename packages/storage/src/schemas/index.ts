@@ -1,15 +1,34 @@
-export { llmProvidersTable } from './profile/llm-providers.js';
+export { llmProvidersTable } from './profile/providers/llm-providers.js';
 export type {
   LLMProviderAuthTypeColumn,
   LLMProviderProtocolColumn,
   NewLLMProviderRow,
-} from './profile/llm-providers.js';
+} from './profile/providers/llm-providers.js';
 
-export { llmModelsTable } from './profile/llm-models.js';
+export { llmModelsTable } from './profile/providers/llm-models.js';
 export type {
   LLMModelSourceColumn,
   NewLLMModelRow,
-} from './profile/llm-models.js';
+} from './profile/providers/llm-models.js';
 
-export { providerOAuthCredentialsTable } from './profile/provider-oauth-credentials.js';
-export type { NewProviderOAuthCredentialRow } from './profile/provider-oauth-credentials.js';
+export { embedProvidersTable } from './profile/providers/embed-providers.js';
+export type {
+  EmbedProviderAuthTypeColumn,
+  EmbedProviderProtocolColumn,
+  NewEmbedProviderRow,
+} from './profile/providers/embed-providers.js';
+
+export { embedModelsTable } from './profile/providers/embed-models.js';
+export type { NewEmbedModelRow } from './profile/providers/embed-models.js';
+
+export { rerankProvidersTable } from './profile/providers/rerank-providers.js';
+export type {
+  NewRerankProviderRow,
+  RerankProviderAuthTypeColumn,
+} from './profile/providers/rerank-providers.js';
+
+export { rerankModelsTable } from './profile/providers/rerank-models.js';
+export type { NewRerankModelRow } from './profile/providers/rerank-models.js';
+
+export { providerOAuthCredentialsTable } from './profile/providers/provider-oauth-credentials.js';
+export type { NewProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';
