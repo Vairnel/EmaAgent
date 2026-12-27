@@ -32,5 +32,8 @@ export type { TTSProviderRow } from './profile/providers/tts-providers.js';
 export { TTSModelsRepo } from './profile/providers/tts-models.js';
 export type { TTSModelRow } from './profile/providers/tts-models.js';
 
+export { TTSVoicesRepo } from './profile/providers/tts-voices.js';
+export type { TTSVoiceRow } from './profile/providers/tts-voices.js';
+
 export { ProviderOAuthCredentialsRepo } from './profile/providers/provider-oauth-credentials.js';
 export type { ProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';

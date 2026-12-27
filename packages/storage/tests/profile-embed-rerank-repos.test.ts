@@ -9,6 +9,7 @@ import {
   STTProvidersRepo,
   TTSModelsRepo,
   TTSProvidersRepo,
+  TTSVoicesRepo,
 } from '../src/index.js';
 
 const openDatabases: Database[] = [];
@@ -286,5 +287,52 @@ describe('profile embed and rerank repositories', () => {
     expect(models.deleteByProvider('dashscope')).toBe(1);
     expect(providers.delete('dashscope')).toBe(1);
     expect(providers.listAll()).toEqual([]);
+
+    // TTS voices: one cloud voice binding per (character_name, provider_id, model_id).
+    const voices = new TTSVoicesRepo(db);
+    nowSpy.mockReturnValue(4_000);
+    voices.upsert({
+      characterName: 'ema',
+      providerId: 'dashscope',
+      modelId: 'cosyvoice-v2',
+      source: 'auto',
+      voiceId: 'cosyvoice-v2-ema-1',
+    });
+
+    expect(voices.listAll()).toHaveLength(1);
+    expect(voices.get('ema', 'dashscope', 'cosyvoice-v2')).toEqual({
+      characterName: 'ema',
+      providerId: 'dashscope',
+      modelId: 'cosyvoice-v2',
+      source: 'auto',
+      voiceId: 'cosyvoice-v2-ema-1',
+    });
+
+    // Overwriting with a manual voice ID replaces the single row and preserves created_at.
+    nowSpy.mockReturnValue(5_000);
+    voices.upsert({
+      characterName: 'ema',
+      providerId: 'dashscope',
+      modelId: 'cosyvoice-v2',
+      source: 'manual',
+      voiceId: 'longanyang',
+    });
+    expect(voices.get('ema', 'dashscope', 'cosyvoice-v2')).toEqual({
+      characterName: 'ema',
+      providerId: 'dashscope',
+      modelId: 'cosyvoice-v2',
+      source: 'manual',
+      voiceId: 'longanyang',
+    });
+    const voiceAudit = db.sqlite
+      .prepare(
+        'SELECT created_at, updated_at FROM tts_voices WHERE character_name = ? AND provider_id = ? AND model_id = ?',
+      )
+      .get('ema', 'dashscope', 'cosyvoice-v2') as { created_at: number; updated_at: number };
+    expect(voiceAudit).toEqual({ created_at: 4_000, updated_at: 5_000 });
+
+    // Deleting by character removes all bindings for that character.
+    expect(voices.deleteByCharacter('ema')).toBe(1);
+    expect(voices.listAll()).toEqual([]);
   });
 });

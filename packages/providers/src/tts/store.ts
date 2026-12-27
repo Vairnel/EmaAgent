@@ -2,10 +2,13 @@ import {
   ProviderOAuthCredentialsRepo,
   TTSModelsRepo,
   TTSProvidersRepo,
+  TTSVoicesRepo,
   type Database,
   type NewTTSModelRow,
   type NewTTSProviderRow,
+  type NewTTSVoiceRow,
   type TTSModelRow,
+  type TTSVoiceRow,
 } from '@ema-agent/storage';
 import {
   deserializeProviderAuth,
@@ -15,11 +18,17 @@ import {
 } from '../serialization.js';
 import type { ProviderAuth } from '../types.js';
 import { findBuiltinTTSProvider } from './providers/index.js';
-import type { TTSModel, TTSProvider } from './types.js';
+import type { TTSCloudVoice, TTSModel, TTSProvider } from './types.js';
 
 export interface StoredTTSProviders {
   readonly savedProviders: ReadonlyMap<string, TTSProvider>;
   readonly savedModelsByProvider: ReadonlyMap<string, Map<string, TTSModel>>;
+  readonly savedVoicesByProvider: ReadonlyMap<string, Map<string, TTSCloudVoice>>;
+}
+
+/** Composite in-memory lookup key for a character's cloud voice inside one provider's voices map. */
+export function ttsVoiceKey(characterName: string, modelId: string): string {
+  return JSON.stringify([characterName, modelId]);
 }
 
 function toTTSModel(row: TTSModelRow): TTSModel {
@@ -31,12 +40,32 @@ function toTTSModel(row: TTSModelRow): TTSModel {
   };
 }
 
+function toTTSCloudVoice(row: TTSVoiceRow): TTSCloudVoice {
+  return {
+    characterName: row.characterName,
+    providerId: row.providerId,
+    modelId: row.modelId,
+    source: row.source,
+    voiceId: row.voiceId,
+  };
+}
+
 function toNewModelRow(providerId: string, model: TTSModel): NewTTSModelRow {
   return {
     providerId,
     id: model.id,
     name: model.name ?? null,
     enabled: model.enabled,
+  };
+}
+
+function toNewVoiceRow(voice: TTSCloudVoice): NewTTSVoiceRow {
+  return {
+    characterName: voice.characterName,
+    providerId: voice.providerId,
+    modelId: voice.modelId,
+    source: voice.source,
+    voiceId: voice.voiceId,
   };
 }
 
@@ -55,24 +84,27 @@ function toNewProviderRow(provider: TTSProvider): NewTTSProviderRow {
 }
 
 /**
- * Persistence coordinator for built-in TTS provider overrides and manually configured models.
+ * Persistence coordinator for built-in TTS provider overrides, manually configured models, and cloud voice bindings.
  * Contains zero SQL: every query and transaction goes through @ema-agent/storage repositories.
  */
 export class TTSProviderStore {
   private readonly providersRepo: TTSProvidersRepo;
   private readonly modelsRepo: TTSModelsRepo;
+  private readonly voicesRepo: TTSVoicesRepo;
   private readonly oauthRepo: ProviderOAuthCredentialsRepo;
 
   constructor(private readonly db: Database) {
     this.providersRepo = new TTSProvidersRepo(db);
     this.modelsRepo = new TTSModelsRepo(db);
+    this.voicesRepo = new TTSVoicesRepo(db);
     this.oauthRepo = new ProviderOAuthCredentialsRepo(db);
   }
 
-  /** Loads saved overrides for known built-in TTS providers along with their manually configured models. */
+  /** Loads saved overrides, manual models, and persisted cloud voices for known built-in TTS providers. */
   loadAll(): StoredTTSProviders {
     const providerRows = this.providersRepo.listAll();
     const modelRows = this.modelsRepo.listAll();
+    const voiceRows = this.voicesRepo.listAll();
     const oauthByProvider = new Map(
       this.oauthRepo.listAll().map((row) => [row.providerId, row]),
     );
@@ -86,6 +118,18 @@ export class TTSProviderStore {
         savedModelsByProvider.set(row.providerId, modelMap);
       }
       modelMap.set(row.id, toTTSModel(row));
+    }
+
+    const savedVoicesByProvider = new Map<string, Map<string, TTSCloudVoice>>();
+    for (const row of voiceRows) {
+      if (!findBuiltinTTSProvider(row.providerId)) continue;
+      let voiceMap = savedVoicesByProvider.get(row.providerId);
+      if (!voiceMap) {
+        voiceMap = new Map<string, TTSCloudVoice>();
+        savedVoicesByProvider.set(row.providerId, voiceMap);
+      }
+      const voice = toTTSCloudVoice(row);
+      voiceMap.set(ttsVoiceKey(voice.characterName, voice.modelId), voice);
     }
 
     const savedProviders = new Map<string, TTSProvider>();
@@ -107,10 +151,12 @@ export class TTSProviderStore {
         ...(headers ? { headers } : {}),
         ...(extraBody ? { extraBody } : {}),
         models: [],
+        ...(builtin.uploadVoice ? { uploadVoice: builtin.uploadVoice } : {}),
+        ...(builtin.deleteVoice ? { deleteVoice: builtin.deleteVoice } : {}),
       });
     }
 
-    return { savedProviders, savedModelsByProvider };
+    return { savedProviders, savedModelsByProvider, savedVoicesByProvider };
   }
 
   /** Persists a built-in TTS provider lazily on its first edit and keeps OAuth credentials in sync. */
@@ -131,6 +177,18 @@ export class TTSProviderStore {
 
   deleteModel(providerId: string, modelId: string): void {
     this.modelsRepo.delete(providerId, modelId);
+  }
+
+  upsertVoice(voice: TTSCloudVoice): void {
+    this.voicesRepo.upsert(toNewVoiceRow(voice));
+  }
+
+  deleteVoice(characterName: string, providerId: string, modelId: string): number {
+    return this.voicesRepo.delete(characterName, providerId, modelId);
+  }
+
+  deleteVoicesByCharacter(characterName: string): number {
+    return this.voicesRepo.deleteByCharacter(characterName);
   }
 
   private syncOAuthCredential(providerId: string, auth: ProviderAuth): void {

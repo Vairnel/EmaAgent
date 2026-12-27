@@ -16,6 +16,7 @@ export {
   sttProvidersTable,
   ttsModelsTable,
   ttsProvidersTable,
+  ttsVoicesTable,
 } from './schemas/index.js';
 export type {
   EmbedProviderAuthTypeColumn,
@@ -34,10 +35,12 @@ export type {
   NewSTTProviderRow,
   NewTTSModelRow,
   NewTTSProviderRow,
+  NewTTSVoiceRow,
   RerankProviderAuthTypeColumn,
   STTProviderAuthTypeColumn,
   TTSProviderAuthTypeColumn,
   TTSProviderProtocolColumn,
+  TTSVoiceSourceColumn,
 } from './schemas/index.js';
 
 export {
@@ -52,6 +55,7 @@ export {
   STTProvidersRepo,
   TTSModelsRepo,
   TTSProvidersRepo,
+  TTSVoicesRepo,
 } from './repos/index.js';
 export type {
   EmbedModelRow,
@@ -67,4 +71,5 @@ export type {
   STTProviderRow,
   TTSModelRow,
   TTSProviderRow,
+  TTSVoiceRow,
 } from './repos/index.js';

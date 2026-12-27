@@ -141,6 +141,17 @@ CREATE TABLE tts_models (
   PRIMARY KEY (provider_id, id)
 );
 
+CREATE TABLE tts_voices (
+  character_name TEXT    NOT NULL,
+  provider_id    TEXT    NOT NULL,
+  model_id       TEXT    NOT NULL,
+  source         TEXT    NOT NULL CHECK (source IN ('auto', 'manual')),
+  voice_id       TEXT    NOT NULL,
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL,
+  PRIMARY KEY (character_name, provider_id, model_id)
+);
+
 CREATE TABLE provider_oauth_credentials (
   provider_id   TEXT    PRIMARY KEY,
   access_token  TEXT    NOT NULL,

@@ -28,14 +28,7 @@ export function createGptSoVitsTTSProtocol(config: TTSConfig): TTS {
     headers['Authorization'] = `Bearer ${config.apiKey}`;
   }
 
-  return {
-    async prepareVoice(reference) {
-      return reference;
-    },
-    speak(request) {
-      return speakGptSoVits(baseUrl, headers, config.extraBody, request);
-    },
-  };
+  return (request) => speakGptSoVits(baseUrl, headers, config.extraBody, request);
 }
 
 async function* speakGptSoVits(
@@ -44,8 +37,8 @@ async function* speakGptSoVits(
   extraBody: Readonly<Record<string, unknown>> | undefined,
   request: TTSRequest,
 ): AsyncGenerator<TTSEvent> {
-  if (request.voice.kind !== 'reference') {
-    throw new TTSError('tts/unsupported_voice', 'GPT-SoVITS requires a local reference voice');
+  if (request.voice.kind !== 'local') {
+    throw new TTSError('tts/unsupported_voice', 'GPT-SoVITS requires a local voice');
   }
 
   let response: Response;

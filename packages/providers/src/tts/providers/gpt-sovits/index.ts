@@ -1,5 +1,6 @@
 import type { TTSProvider } from '../../types.js';
 
+/** Local GPT-SoVITS provider: synthesizes directly from local reference audio with no cloud voice upload/delete. */
 export const gptSoVitsTTSProvider: TTSProvider = {
   id: 'gpt-sovits',
   name: 'GPT-SoVITS (Local)',

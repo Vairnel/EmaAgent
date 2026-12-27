@@ -1,35 +1,22 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import {
   createPCMWavHeader,
   createTTS,
-  packPCMWav,
   type TTSEvent,
+  type TTSLocalVoice,
   type TTSUsageDetail,
-  type TTSVoiceReference,
 } from '../src/index.js';
 
-const tempDirs: string[] = [];
 const activeServers: WebSocketServer[] = [];
 
-function createTempReferenceFile(): TTSVoiceReference {
-  const dir = mkdtempSync(join(tmpdir(), 'ema-tts-test-'));
-  tempDirs.push(dir);
-  const audioPath = join(dir, 'ema-sample.wav');
-  const wav = packPCMWav([new Uint8Array(64)], { sampleRate: 24_000, channelCount: 1 });
-  writeFileSync(audioPath, wav);
-  return {
-    kind: 'reference',
-    audioPath,
-    promptText: 'Hello there',
-    promptLanguage: 'en',
-    registrationName: 'ema-voice-1',
-  };
-}
+const LOCAL_VOICE: TTSLocalVoice = {
+  kind: 'local',
+  audioPath: '/path/to/ema-sample.wav',
+  promptText: 'Hello there',
+  promptLanguage: 'en',
+};
 
 function byteStream(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
@@ -59,24 +46,13 @@ afterEach(async () => {
     const server = activeServers.pop()!;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true });
-  }
 });
 
 describe('@ema-agent/tts', () => {
-  it('supports SiliconFlow upload + aligned PCM streaming and GPT-SoVITS streaming WAV with extraBody and onUsage', async () => {
-    const reference = createTempReferenceFile();
+  it('streams SiliconFlow aligned PCM and GPT-SoVITS streaming WAV with extraBody and onUsage', async () => {
     const seen: Array<{ url: string; headers: Headers; body: unknown }> = [];
 
     vi.spyOn(globalThis, 'fetch')
-      .mockImplementationOnce(async (input, init) => {
-        seen.push({ url: String(input), headers: new Headers(init?.headers), body: init?.body });
-        return new Response(JSON.stringify({ uri: 'speech:ema-voice-1:abc' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      })
       .mockImplementationOnce(async (input, init) => {
         seen.push({
           url: String(input),
@@ -108,20 +84,11 @@ describe('@ema-agent/tts', () => {
       extraBody: { gain: 2, sample_rate: 16_000, response_format: 'mp3' },
     });
 
-    const prepared = await sf.prepareVoice(reference);
-    expect(prepared).toEqual({ kind: 'provider', id: 'speech:ema-voice-1:abc' });
-    expect(seen[0]?.url).toBe('https://api.siliconflow.cn/v1/uploads/audio/voice');
-    expect(seen[0]?.headers.get('Content-Type')).toBeNull();
-    const uploadForm = seen[0]!.body as FormData;
-    expect((uploadForm.get('file') as File).name).toBe('ema-sample.wav');
-    expect(uploadForm.get('customName')).toBe('ema-voice-1');
-    expect(uploadForm.get('text')).toBe('Hello there');
-
     const usageEvents: TTSUsageDetail[] = [];
     const sfEvents: TTSEvent[] = [];
-    for await (const event of sf.speak({
+    for await (const event of sf({
       text: 'Hi!',
-      voice: prepared,
+      voice: { kind: 'provider', id: 'speech:ema-voice-1:abc', source: 'auto' },
       speed: 1.2,
       onUsage: (detail) => {
         usageEvents.push(detail);
@@ -131,7 +98,10 @@ describe('@ema-agent/tts', () => {
       sfEvents.push(event);
     }
 
-    expect(seen[1]?.body).toEqual({
+    expect(seen[0]?.url).toBe('https://api.siliconflow.cn/v1/audio/speech');
+    expect(seen[0]?.headers.get('Content-Type')).toBe('application/json');
+    expect(seen[0]?.headers.get('X-Trace')).toBe('sf-1');
+    expect(seen[0]?.body).toEqual({
       gain: 2,
       sample_rate: 16_000,
       model: 'FunAudioLLM/CosyVoice2-0.5B',
@@ -156,7 +126,7 @@ describe('@ema-agent/tts', () => {
     });
     expect(usageEvents[0]?.firstByteMs).toBeGreaterThanOrEqual(0);
 
-    // Local GPT-SoVITS returns reference unchanged and streams WAV headers with actual sample rate.
+    // Local GPT-SoVITS streams WAV headers with actual sample rate.
     const sovits = createTTS({
       providerId: 'gpt-sovits',
       modelId: 'local',
@@ -164,18 +134,17 @@ describe('@ema-agent/tts', () => {
       baseUrl: 'http://127.0.0.1:9880',
       extraBody: { streaming_mode: 2, media_type: 'mp3', top_k: 5 },
     });
-    expect(await sovits.prepareVoice(reference)).toEqual(reference);
 
     const sovitsEvents: TTSEvent[] = [];
-    for await (const event of sovits.speak({ text: 'Test', voice: reference })) {
+    for await (const event of sovits({ text: 'Test', voice: LOCAL_VOICE })) {
       sovitsEvents.push(event);
     }
-    expect(seen[2]?.body).toMatchObject({
+    expect(seen[1]?.body).toMatchObject({
       streaming_mode: 2,
       top_k: 5,
       media_type: 'wav',
       text_lang: 'auto',
-      ref_audio_path: reference.audioPath,
+      ref_audio_path: LOCAL_VOICE.audioPath,
       prompt_text: 'Hello there',
       prompt_lang: 'en',
     });
@@ -188,8 +157,7 @@ describe('@ema-agent/tts', () => {
     expect(sovitsPcm).toEqual(Buffer.from([10, 20, 30, 40, 50, 60]));
   });
 
-  it('dispatches DashScope CosyVoice Task WS and Qwen-TTS Realtime WS with enrollment, custom headers, and voice_not_found classification', async () => {
-    const reference = createTempReferenceFile();
+  it('dispatches DashScope CosyVoice Task WS and Qwen-TTS Realtime WS with custom headers and voice_not_found classification', async () => {
     const wsConnections: Array<{ url: string; workspaceHeader?: string; messages: unknown[] }> = [];
 
     const wss = new WebSocketServer({ port: 0 });
@@ -236,20 +204,6 @@ describe('@ema-agent/tts', () => {
       });
     });
 
-    const enrollBodies: unknown[] = [];
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
-      const parsed = JSON.parse(String(init?.body)) as { model?: string };
-      enrollBodies.push(parsed);
-      return new Response(
-        JSON.stringify({
-          output: parsed.model === 'voice-enrollment'
-            ? { voice_id: 'cosy-voice-1' }
-            : { voice: 'qwen-voice-1' },
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-    });
-
     const cosy = createTTS({
       providerId: 'dashscope',
       modelId: 'cosyvoice-v2',
@@ -259,11 +213,13 @@ describe('@ema-agent/tts', () => {
       headers: { 'X-DashScope-WorkSpace': 'ws-1' },
       extraBody: { pitch: 1.1 },
     });
-    const cosyVoice = await cosy.prepareVoice(reference);
-    expect(cosyVoice).toEqual({ kind: 'provider', id: 'cosy-voice-1' });
 
     const cosyEvents: TTSEvent[] = [];
-    for await (const event of cosy.speak({ text: 'Hello Cosy', voice: cosyVoice, speed: 1.3 })) {
+    for await (const event of cosy({
+      text: 'Hello Cosy',
+      voice: { kind: 'provider', id: 'cosy-voice-1', source: 'auto' },
+      speed: 1.3,
+    })) {
       cosyEvents.push(event);
     }
     const cosyBytes = cosyEvents
@@ -276,12 +232,18 @@ describe('@ema-agent/tts', () => {
       payload: { parameters: { pitch: 1.1, rate: 1.3, format: 'pcm', sample_rate: 24_000 } },
     });
 
-    // Deleted cloud voice on DashScope WS -> tts/voice_not_found
+    // Deleted cloud voice on DashScope WS -> tts/voice_not_found with source context.
     await expect(async () => {
-      for await (const _event of cosy.speak({ text: 'Hello', voice: { kind: 'provider', id: 'deleted-voice' } })) {
+      for await (const _event of cosy({
+        text: 'Hello',
+        voice: { kind: 'provider', id: 'deleted-voice', source: 'manual' },
+      })) {
         // drain
       }
-    }).rejects.toMatchObject({ code: 'tts/voice_not_found' });
+    }).rejects.toMatchObject({
+      code: 'tts/voice_not_found',
+      message: expect.stringContaining('manual voice "deleted-voice"'),
+    });
 
     const qwen = createTTS({
       providerId: 'dashscope',
@@ -290,11 +252,13 @@ describe('@ema-agent/tts', () => {
       baseUrl: `http://127.0.0.1:${port}`,
       apiKey: 'ds-key',
     });
-    const qwenVoice = await qwen.prepareVoice(reference);
-    expect(qwenVoice).toEqual({ kind: 'provider', id: 'qwen-voice-1' });
 
     const qwenEvents: TTSEvent[] = [];
-    for await (const event of qwen.speak({ text: 'Hello Qwen', voice: qwenVoice, speed: 0.9 })) {
+    for await (const event of qwen({
+      text: 'Hello Qwen',
+      voice: { kind: 'provider', id: 'qwen-voice-1', source: 'auto' },
+      speed: 0.9,
+    })) {
       qwenEvents.push(event);
     }
     const qwenBytes = qwenEvents
@@ -306,10 +270,6 @@ describe('@ema-agent/tts', () => {
       type: 'session.update',
       session: { voice: 'qwen-voice-1', response_format: 'pcm', sample_rate: 24_000, speech_rate: 0.9 },
     });
-    expect(enrollBodies.map((body) => (body as { model: string }).model)).toEqual([
-      'voice-enrollment',
-      'qwen-voice-enrollment',
-    ]);
 
     expect(() =>
       createTTS({
@@ -321,8 +281,7 @@ describe('@ema-agent/tts', () => {
     ).toThrow(expect.objectContaining({ code: 'tts/unsupported_model' }));
   });
 
-  it('rejects invalid inputs, wrong voice kinds, missing reference files, voice_not_found, empty/truncated PCM, credentials errors, and aborts', async () => {
-    const reference = createTempReferenceFile();
+  it('rejects invalid inputs, wrong voice kinds, voice_not_found, empty/truncated PCM, credentials errors, and aborts', async () => {
     const sf = createTTS({
       providerId: 'siliconflow',
       modelId: 'FunAudioLLM/CosyVoice2-0.5B',
@@ -331,15 +290,12 @@ describe('@ema-agent/tts', () => {
       apiKey: 'sk-bad',
     });
 
-    expect(() => sf.speak({ text: '   ', voice: { kind: 'provider', id: 'v1' } })).toThrow(
+    expect(() => sf({ text: '   ', voice: { kind: 'provider', id: 'v1', source: 'auto' } })).toThrow(
       expect.objectContaining({ code: 'tts/invalid_request' }),
     );
-    expect(() => sf.speak({ text: 'hi', voice: { kind: 'provider', id: 'v1' }, speed: 0 })).toThrow(
+    expect(() => sf({ text: 'hi', voice: { kind: 'provider', id: 'v1', source: 'auto' }, speed: 0 })).toThrow(
       expect.objectContaining({ code: 'tts/invalid_request' }),
     );
-    await expect(
-      sf.prepareVoice({ ...reference, audioPath: join(tempDirs[0]!, 'does-not-exist.wav') }),
-    ).rejects.toMatchObject({ code: 'tts/reference_audio_missing' });
 
     const consume = async (iterable: AsyncIterable<TTSEvent>): Promise<void> => {
       for await (const _event of iterable) {
@@ -348,7 +304,7 @@ describe('@ema-agent/tts', () => {
     };
 
     // Wrong voice kind for protocol
-    await expect(consume(sf.speak({ text: 'hi', voice: reference }))).rejects.toMatchObject({
+    await expect(consume(sf({ text: 'hi', voice: LOCAL_VOICE }))).rejects.toMatchObject({
       code: 'tts/unsupported_voice',
     });
 
@@ -356,26 +312,30 @@ describe('@ema-agent/tts', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('unauthorized', { status: 401 }));
     const usageEvents: TTSUsageDetail[] = [];
     await expect(
-      consume(sf.speak({
+      consume(sf({
         text: 'hi',
-        voice: { kind: 'provider', id: 'v1' },
+        voice: { kind: 'provider', id: 'v1', source: 'auto' },
         onUsage: (detail) => usageEvents.push(detail),
       })),
     ).rejects.toMatchObject({ code: 'tts/credentials', status: 401 });
     expect(usageEvents.at(-1)).toMatchObject({ status: 'failed', errorCode: 'tts/credentials', audioBytes: 0 });
 
-    // HTTP 404 with missing voice -> tts/voice_not_found
+    // HTTP 404 with missing voice -> tts/voice_not_found including voice source and ID.
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ message: 'Voice URI not found' }), { status: 404 }),
     );
     await expect(
-      consume(sf.speak({ text: 'hi', voice: { kind: 'provider', id: 'speech:missing' } })),
-    ).rejects.toMatchObject({ code: 'tts/voice_not_found', status: 404 });
+      consume(sf({ text: 'hi', voice: { kind: 'provider', id: 'speech:missing', source: 'auto' } })),
+    ).rejects.toMatchObject({
+      code: 'tts/voice_not_found',
+      status: 404,
+      message: expect.stringContaining('auto voice "speech:missing"'),
+    });
 
     // Empty PCM stream -> tts/invalid_response
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(byteStream([]), { status: 200 }));
     await expect(
-      consume(sf.speak({ text: 'hi', voice: { kind: 'provider', id: 'v1' } })),
+      consume(sf({ text: 'hi', voice: { kind: 'provider', id: 'v1', source: 'auto' } })),
     ).rejects.toMatchObject({ code: 'tts/invalid_response' });
 
     // Truncated odd-byte PCM stream -> tts/invalid_response
@@ -383,16 +343,16 @@ describe('@ema-agent/tts', () => {
       new Response(byteStream([new Uint8Array([1, 2, 3])]), { status: 200 }),
     );
     await expect(
-      consume(sf.speak({ text: 'hi', voice: { kind: 'provider', id: 'v1' } })),
+      consume(sf({ text: 'hi', voice: { kind: 'provider', id: 'v1', source: 'auto' } })),
     ).rejects.toMatchObject({ code: 'tts/invalid_response' });
 
     // Caller abort -> status 'cancelled', errorCode 'tts/aborted'
     const abortController = new AbortController();
     abortController.abort(new Error('stop'));
     await expect(
-      consume(sf.speak({
+      consume(sf({
         text: 'hi',
-        voice: { kind: 'provider', id: 'v1' },
+        voice: { kind: 'provider', id: 'v1', source: 'auto' },
         signal: abortController.signal,
         onUsage: (detail) => usageEvents.push(detail),
       })),

@@ -63,6 +63,7 @@ db.close();
 | `profile` | `stt_models` | `STTModelsRepo` | `(provider_id, id)` | 手填的 STT 模型 |
 | `profile` | `tts_providers` | `TTSProvidersRepo` | `provider_id`; `protocol IN ('siliconflow', 'dashscope', 'gpt-sovits')` | 每个改过的内置 TTS 供应商占一行 (未改过的内置默认值不入库) |
 | `profile` | `tts_models` | `TTSModelsRepo` | `(provider_id, id)` | 手填的 TTS 模型 |
+| `profile` | `tts_voices` | `TTSVoicesRepo` | `(character_name, provider_id, model_id)`; `source IN ('auto', 'manual')` | 每个角色在指定 TTS 供应商和模型下的唯一云端音色 ID (自动上传或手动填写) |
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | 单独存储每个供应商的 OAuth 访问与刷新凭证 |
 
 ## 核心约定

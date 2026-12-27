@@ -83,6 +83,9 @@ export { STTProviderService } from './stt/service.js';
 
 export type {
   CreateTTSModel,
+  DeleteTTSVoiceOptions,
+  PrepareTTSVoiceOptions,
+  TTSCloudVoice,
   TTSModel,
   TTSProvider,
   UpdateTTSModel,

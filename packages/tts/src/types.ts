@@ -28,25 +28,28 @@ export interface PCMAudioFormat {
   readonly channelCount: 1 | 2;
 }
 
-/** Local reference audio sample and transcript used by local synthesis or cloud voice enrollment. */
-export interface TTSVoiceReference {
-  readonly kind: 'reference';
+/** Origin of a cloud provider voice ID so errors and retry logic can distinguish auto uploads from manual IDs. */
+export type TTSVoiceSource = 'auto' | 'manual';
+
+/** Local voice clip and transcript passed directly to local synthesis protocols (such as GPT-SoVITS). */
+export interface TTSLocalVoice {
+  readonly kind: 'local';
   readonly audioPath: string;
   readonly promptText: string;
   readonly promptLanguage: string;
-  /** Optional cloud registration slug (for example SiliconFlow customName); defaults to a random UUID. */
-  readonly registrationName?: string;
 }
 
 /** Cloud-registered voice identifier bound to a specific provider and target model. */
 export interface TTSProviderVoice {
   readonly kind: 'provider';
   readonly id: string;
+  /** 'auto' = uploaded from local reference audio; 'manual' = user-entered cloud voice ID. */
+  readonly source: TTSVoiceSource;
 }
 
-export type TTSVoice = TTSVoiceReference | TTSProviderVoice;
+export type TTSVoice = TTSLocalVoice | TTSProviderVoice;
 
-/** Single text-to-speech synthesis request. Cloud voice enrollment is performed via TTS.prepareVoice(). */
+/** Single text-to-speech synthesis request. Cloud voice upload and management live in @ema-agent/providers. */
 export interface TTSRequest {
   readonly text: string;
   readonly voice: TTSVoice;
@@ -60,7 +63,7 @@ export interface TTSRequest {
 }
 
 /**
- * Events yielded by TTS.speak().
+ * Events yielded by a TTS handle.
  * Normal completion of the async iterable signals end of audio; totals and latency are reported to onUsage.
  */
 export type TTSEvent =
@@ -71,12 +74,8 @@ export type TTSEvent =
     };
 
 /**
- * Reusable stateless TTS handle bound to one provider, protocol, and model.
- * Concurrent speak() calls are isolated and share no mutable connection state.
+ * Reusable stateless TTS function bound to one provider, protocol, and model.
+ * Streams frame-aligned signed PCM16LE events (one audio_started followed by one or more audio_chunk events).
+ * Concurrent calls are isolated and share no mutable connection state.
  */
-export interface TTS {
-  /** Uploads a local reference clip on cloud protocols, or returns it directly on local GPT-SoVITS. */
-  prepareVoice(reference: TTSVoiceReference, signal?: AbortSignal): Promise<TTSVoice>;
-  /** Streams frame-aligned signed PCM16LE events (one audio_started followed by one or more audio_chunk events). */
-  speak(request: TTSRequest): AsyncIterable<TTSEvent>;
-}
+export type TTS = (request: TTSRequest) => AsyncIterable<TTSEvent>;

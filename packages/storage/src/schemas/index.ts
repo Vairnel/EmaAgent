@@ -49,5 +49,11 @@ export type {
 export { ttsModelsTable } from './profile/providers/tts-models.js';
 export type { NewTTSModelRow } from './profile/providers/tts-models.js';
 
+export { ttsVoicesTable } from './profile/providers/tts-voices.js';
+export type {
+  NewTTSVoiceRow,
+  TTSVoiceSourceColumn,
+} from './profile/providers/tts-voices.js';
+
 export { providerOAuthCredentialsTable } from './profile/providers/provider-oauth-credentials.js';
 export type { NewProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';

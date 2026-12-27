@@ -9,7 +9,6 @@ import type {
   TTSConfig,
   TTSEvent,
   TTSRequest,
-  TTSVoiceReference,
 } from './types.js';
 import type { TTSCallStatus } from './usage.js';
 
@@ -21,22 +20,21 @@ export type {
   TTS,
   TTSConfig,
   TTSEvent,
+  TTSLocalVoice,
   TTSProtocol,
   TTSProviderVoice,
   TTSRequest,
   TTSVoice,
-  TTSVoiceReference,
+  TTSVoiceSource,
 } from './types.js';
 export type { TTSCallStatus, TTSUsageDetail } from './usage.js';
 
 /** Default timeout for a single synthesis call protecting callers that do not pass a tighter AbortSignal. */
 export const TTS_SYNTHESIS_TIMEOUT_MS = 120_000;
-/** Default timeout for uploading/enrolling a local reference audio clip (up to 25 MiB). */
-export const TTS_VOICE_PREPARE_TIMEOUT_MS = 60_000;
 
 /**
- * Creates a reusable stateless TTS handle bound to one provider, protocol, and model.
- * Exposes prepareVoice() for voice registration and speak() for aligned PCM16LE audio streaming.
+ * Creates a reusable stateless TTS function bound to one provider, protocol, and model.
+ * Streams aligned PCM16LE audio events; cloud voice upload and deletion live in @ema-agent/providers.
  */
 export function createTTS(config: TTSConfig): TTS {
   const modelId = config.modelId.trim();
@@ -49,39 +47,11 @@ export function createTTS(config: TTSConfig): TTS {
   }
 
   const normalizedConfig: TTSConfig = { ...config, modelId, baseUrl };
-  const protocol = createProtocol(normalizedConfig);
+  const speak = createProtocol(normalizedConfig);
 
-  return {
-    async prepareVoice(reference, signal) {
-      validateReference(reference);
-      const timeoutController = new AbortController();
-      const timeoutId = setTimeout(() => timeoutController.abort(), TTS_VOICE_PREPARE_TIMEOUT_MS);
-      const effectiveSignal = signal
-        ? AbortSignal.any([signal, timeoutController.signal])
-        : timeoutController.signal;
-
-      try {
-        signal?.throwIfAborted();
-        return await protocol.prepareVoice(reference, effectiveSignal);
-      } catch (error) {
-        if (timeoutController.signal.aborted && !signal?.aborted) {
-          throw new TTSError(
-            'tts/timeout',
-            `TTS voice preparation timed out after ${TTS_VOICE_PREPARE_TIMEOUT_MS}ms`,
-            undefined,
-            { cause: error },
-          );
-        }
-        throw error;
-      } finally {
-        clearTimeout(timeoutId);
-      }
-    },
-
-    speak(request) {
-      validateRequest(request);
-      return streamSpeech(normalizedConfig, protocol, request);
-    },
+  return (request: TTSRequest): AsyncIterable<TTSEvent> => {
+    validateRequest(request);
+    return streamSpeech(normalizedConfig, speak, request);
   };
 }
 
@@ -96,12 +66,6 @@ function createProtocol(config: TTSConfig): TTS {
   }
 }
 
-function validateReference(reference: TTSVoiceReference): void {
-  if (!reference.audioPath.trim()) {
-    throw new TTSError('tts/invalid_request', 'TTS reference audioPath must not be empty');
-  }
-}
-
 function validateRequest(request: TTSRequest): void {
   if (!request.text.trim()) {
     throw new TTSError('tts/invalid_request', 'TTS text must not be empty');
@@ -113,7 +77,7 @@ function validateRequest(request: TTSRequest): void {
 
 async function* streamSpeech(
   config: TTSConfig,
-  protocol: TTS,
+  speak: TTS,
   request: TTSRequest,
 ): AsyncGenerator<TTSEvent> {
   const startedAt = Date.now();
@@ -133,7 +97,7 @@ async function* streamSpeech(
 
   try {
     request.signal?.throwIfAborted();
-    for await (const event of protocol.speak({ ...request, signal: effectiveSignal })) {
+    for await (const event of speak({ ...request, signal: effectiveSignal })) {
       if (event.type === 'audio_started') {
         format = { sampleRate: event.sampleRate, channelCount: event.channelCount };
       } else {
@@ -151,6 +115,18 @@ async function* streamSpeech(
         `TTS synthesis timed out after ${TTS_SYNTHESIS_TIMEOUT_MS}ms`,
         undefined,
         { cause: error },
+      );
+    } else if (
+      request.voice.kind === 'provider'
+      && finalError instanceof TTSError
+      && finalError.code === 'tts/voice_not_found'
+    ) {
+      // Include voice source ('auto' vs 'manual') and ID so callers and UI immediately know which binding failed.
+      finalError = new TTSError(
+        'tts/voice_not_found',
+        `TTS ${request.voice.source} voice "${request.voice.id}" was not found: ${finalError.message}`,
+        finalError.status,
+        { cause: finalError },
       );
     }
     const aborted = isAbortError(finalError, request.signal);
