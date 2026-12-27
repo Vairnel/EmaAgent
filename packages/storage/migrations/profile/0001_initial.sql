@@ -170,3 +170,9 @@ CREATE TABLE model_bindings (
   model_id    TEXT    NOT NULL,
   updated_at  INTEGER NOT NULL
 );
+
+CREATE TABLE settings (
+  key        TEXT    PRIMARY KEY,
+  value_json TEXT    NOT NULL,
+  updated_at INTEGER NOT NULL
+);

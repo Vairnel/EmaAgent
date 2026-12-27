@@ -63,3 +63,6 @@ export type {
   ModelBindingModuleColumn,
   NewModelBindingRow,
 } from './profile/providers/model-bindings.js';
+
+export { settingsTable } from './profile/settings.js';
+export type { NewSettingRow } from './profile/settings.js';

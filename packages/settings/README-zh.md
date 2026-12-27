@@ -2,49 +2,54 @@
 
 [English](README.md)
 
-Settings 读取和保存有类型的应用设置. 业务包声明设置键, 默认值, Zod 校验规则及生效时机. Server 创建 `SettingsStore` 时注册这些定义和有跨字段约束的设置组.
+`@ema-agent/settings` 负责声明, 校验, 内存缓存并持久化 `profile.db` 中的类型化应用设置 (`SettingItem`). 各业务包声明每项设置的 `key`, `apply` 生效时机, Zod `schema` 和 `defaultValue`; SQLite 只保存用户改过的覆盖值. 运行要求 Node >= 22.
 
-## 定义和使用
+## 使用方式
+
+业务包通过 `@ema-agent/settings/define` 声明设置 (不引入数据库或后端依赖, 前端也可以直接共享同一份声明):
 
 ```ts
 import { z } from 'zod';
-import { defineSetting, SettingsStore } from '@ema-agent/settings';
-import { SettingsRepo } from '@ema-agent/storage';
+import { defineSetting } from '@ema-agent/settings/define';
 
-const enabledSetting = defineSetting({
-  key: 'example.enabled',
+export const maxIterationsSetting = defineSetting({
+  key: 'agent.limits.maxIterations',
   apply: 'nextTurn',
-  defaultValue: false,
-  schema: z.boolean(),
+  defaultValue: 25,
+  schema: z.number().int().min(1).max(200),
 });
-const settings = new SettingsStore(new SettingsRepo(profileDb.sqlite), {
-  definitions: [enabledSetting],
-});
-const enabled = settings.get(enabledSetting);
-settings.set(enabledSetting, true);
-settings.delete(enabledSetting);
 ```
 
-SQL 将用户覆盖值保存为 JSON, 定义和默认值留在代码中. `get` 每次读取 Repository 并校验. 缺失或无效时返回默认值的副本; 每个 Store 实例对同一个坏值 key 最多告警一次. 读取不会修复库中的值.
+后端传入已完成迁移的 `profile` `Database` 构造 `SettingsStore`:
 
-`register` 拒绝重复键. `listDefinitions` 按 key 排序返回已注册定义, `findDefinition` 查不到时返回 undefined. Server 的[设置值 Route](../../apps/server/src/routes/settings/values.ts) 使用这份目录解析提交的设置.
+```ts
+import { SettingsStore } from '@ema-agent/settings';
 
-## 保存与通知
+const settings = new SettingsStore(profileDb, {
+  settings: [maxIterationsSetting],
+  onWarn: (key, reason) => console.warn('setting fallback', key, reason),
+});
 
-`set` 校验一个新值. `setMany` 先校验所有新值, 再由 Repository 在一个事务中保存. 修改的定义包含 `group` 时, Store 将本次新值与组内其他字段的当前有效值或默认值组合, 检查整组约束. 组未注册或组合无效都拒绝写入.
+const current = settings.get(maxIterationsSetting);
+settings.set(maxIterationsSetting, 40);
+settings.delete(maxIterationsSetting);
+```
 
-`delete` 删除用户覆盖值, 后续读取使用默认值. 该操作不检查设置组约束.
+## 核心约定
 
-顺序为校验, 数据库保存, 同步通知监听器. 写库失败不通知. 监听器抛错会向上传递, 但不会撤销已保存的设置. `subscribe` 返回取消订阅函数.
+- **单 Map 合并与先注册后使用**: `SettingsStore` 内部只维护一张 `Map<string, SettingItem<unknown>>`. 构造时 (或调用 `register()` 时) 先按静态声明的 `defaultValue` 初始化, 再用 SQLite 中合法的用户覆盖值覆写 `value`. 读写未注册的设置会抛出 `SettingsError('settings/not_registered')`.
+- **零重复校验读取与克隆隔离**: 持久化行在加载和写入时已完成校验, 因此 `get(item)` 直接返回缓存 `value` 的 `structuredClone` 副本, 不查 SQLite 也不重复跑 Zod, 同时防止调用方修改返回对象污染缓存.
+- **损坏值与非法值回退**: 库中 JSON 损坏 (`corrupted_json`) 或不符合当前 schema (`invalid_value`) 的行在加载时触发一次 `onWarn`, 内存中保留 `defaultValue`, 不擅自改写数据库原行.
+- **原子写入与通知顺序**: `set()` 和 `setMany()` 先对全部待写项完成校验和 JSON 序列化, 再写 SQLite (`setMany()` 在单个事务内提交). 只有 SQLite 提交成功后才更新内存缓存并同步 `emit` 变更键数组 `changedKeys`. 监听器抛错会向上传播, 不会回滚已落库的数据.
+- **跨字段约束**: 多个字段需要联合校验时, 直接合并为单个对象型 `SettingItem` 并使用 Zod `.refine(...)`, 不维护跨 key 设置组.
+- **生效时机**: `apply` (`'immediate' | 'nextOperation' | 'nextTurn' | 'restart'`) 声明业务消费方何时读取新值并供设置页展示; `SettingsStore` 本身不负责调度读取时机.
 
-进程内的 `SettingsChangedEvent` 包含修改的 key 和当前 Store 实例自己的通知序号. Server 消费方按 key 处理即时变更. 跨窗口的 `settings_changed` 只通知 Desktop 重新查询, 不携带值或序号.
+## 本地验证
 
-`apply` 声明业务消费方应在什么时候读取新值: 立即, 下次操作, 下个 Turn 或重启后. Store 不调度这些读取, 实际时机由消费包实现.
+```sh
+pnpm --filter "@ema-agent/settings..." build
+pnpm --filter "@ema-agent/settings..." typecheck
+pnpm --filter "@ema-agent/settings..." test
+```
 
-## 代码与验证
-
-业务定义文件可以从 `@ema-agent/settings/definition` 导入 `defineSetting`, 不加载 Store. 这个函数保留 key 的字面量类型, 按 Schema 推导值类型, 并要求默认值符合该类型. Server 通过 `@ema-agent/server/settings` 向 Desktop 提供实际注册的定义, 前端使用同一个 key, Schema, 默认值和生效时机. Store 的读写仍在后端执行.
-
-[types.ts](types.ts) 定义设置与组的契约, [settingsStore.ts](settingsStore.ts) 处理校验和通知, [Storage](../storage/repos/profile/settings.ts) 实现 SQL 读写. [Server 装配](../../apps/server/src/composition/settings.ts) 注册实际业务定义. Desktop 参数组件提供标题, 控件及单位转换.
-
-运行 `pnpm --filter @ema-agent/settings test`. 测试覆盖默认值回退, 值校验, 先保存后通知, 组约束和定义注册.
+测试全部使用内存 SQLite, 不会触碰真实用户数据.

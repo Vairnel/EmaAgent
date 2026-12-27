@@ -1,17 +1,22 @@
-export class InvalidSettingValueError extends Error {
-  readonly code = 'settings/invalid-value';
+export type SettingsErrorCode =
+  | 'settings/not_registered'
+  | 'settings/invalid_value'
+  | 'settings/duplicate_key'
+  | 'settings/serialization_failed';
 
-  constructor(readonly settingKey: string) {
-    super(`设置值未通过业务校验: ${settingKey}`);
-    this.name = 'InvalidSettingValueError';
+/** Typed domain error raised when registering, looking up, validating, or serializing application settings. */
+export class SettingsError extends Error {
+  constructor(
+    readonly code: SettingsErrorCode,
+    readonly settingKey: string,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'SettingsError';
   }
 }
 
-export class InvalidSettingGroupValueError extends Error {
-  readonly code = 'settings/invalid-group-value';
-
-  constructor(readonly groupId: string, detail?: string) {
-    super(detail ?? `设置组未通过跨字段校验: ${groupId}`);
-    this.name = 'InvalidSettingGroupValueError';
-  }
+export function isSettingsError(error: unknown): error is SettingsError {
+  return error instanceof SettingsError;
 }

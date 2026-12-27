@@ -1,34 +1,36 @@
 import type { z } from 'zod';
 
+/** Declares when business consumers should read an updated value; SettingsStore does not schedule reads. */
 export type SettingApplyPolicy =
   | 'immediate'
   | 'nextOperation'
   | 'nextTurn'
   | 'restart';
 
-export interface SettingDefinition<T, K extends string = string> {
-  /** SQLite settings 表的业务键. 点号前缀用于组织同类设置. */
+/**
+ * Typed application setting carrying both its static declaration and current effective value.
+ * On static constants returned by defineSetting(), `value` equals `defaultValue`; always read live user
+ * values through SettingsStore.get() rather than directly from the static constant.
+ */
+export interface SettingItem<T, K extends string = string> {
+  /** Dot-separated business key stored as the primary key in the profile.db settings table. */
   readonly key: K;
-  /** 声明新值何时使用, 由业务调用方在相应时点读取, Store 不负责调度. */
+  /** Timing policy displayed in the settings UI and honored by business callers when reading values. */
   readonly apply: SettingApplyPolicy;
-  /** 同时检查写入值和数据库读出的值, 并推导业务类型. */
+  /** Zod schema validating both writes and persisted SQLite values while inferring the runtime value type. */
   readonly schema: z.ZodType<T, unknown>;
-  /** 没有用户覆盖或保存值无效时使用. */
+  /** Static fallback value used when no user override exists or after SettingsStore.delete() resets the item. */
   readonly defaultValue: T;
-  /** 有跨字段约束时指定组 ID, set/setMany 会检查整组新值. */
-  readonly group?: string;
+  /** Current effective value (equals defaultValue on static declarations; overlaid with SQLite inside SettingsStore). */
+  readonly value: T;
 }
 
-export interface SettingGroup {
-  readonly id: string;
-  /** 组内定义提供当前值的校验规则及缺失时的默认值. */
-  readonly definitions: readonly SettingDefinition<unknown>[];
-  /** 输入以完整设置 key 为属性名, 值为本次新值及组内其余字段的当前有效值. */
-  readonly schema: z.ZodType<Record<string, unknown>, unknown>;
-}
-
+/**
+ * Declares a typed SettingItem while preserving the literal key type and constraining defaultValue to the schema output.
+ * Exported through `@ema-agent/settings/define` so frontend and business packages can declare settings without loading SQLite.
+ */
 export function defineSetting<T, const K extends string = string>(
-  definition: Omit<SettingDefinition<T, K>, 'defaultValue'> & { readonly defaultValue: NoInfer<T> },
-): SettingDefinition<T, K> {
-  return definition;
+  item: Omit<SettingItem<T, K>, 'defaultValue' | 'value'> & { readonly defaultValue: NoInfer<T> },
+): SettingItem<T, K> {
+  return { ...item, value: item.defaultValue };
 }

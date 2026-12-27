@@ -1,20 +1,6 @@
-export { SettingsStore } from './settings-store.js';
-export type {
-  SettingsRepository,
-  SettingsStoreOptions,
-} from './settings-store.js';
-export {
-  InvalidSettingGroupValueError,
-  InvalidSettingValueError,
-} from './errors.js';
+export { SettingsStore } from './store.js';
+export type { SettingsStoreOptions, SettingWarnReason } from './store.js';
+export { isSettingsError, SettingsError } from './errors.js';
+export type { SettingsErrorCode } from './errors.js';
 export { defineSetting } from './types.js';
-export type {
-  SettingsChangedEvent,
-  SettingsChangedListener,
-  SettingsEvent,
-} from './events.js';
-export type {
-  SettingApplyPolicy,
-  SettingDefinition,
-  SettingGroup,
-} from './types.js';
+export type { SettingApplyPolicy, SettingItem } from './types.js';

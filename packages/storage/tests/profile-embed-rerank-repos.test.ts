@@ -6,6 +6,7 @@ import {
   ModelBindingsRepo,
   RerankModelsRepo,
   RerankProvidersRepo,
+  SettingsRepo,
   STTModelsRepo,
   STTProvidersRepo,
   TTSModelsRepo,
@@ -378,5 +379,33 @@ describe('profile embed and rerank repositories', () => {
         .prepare('INSERT INTO model_bindings (module, provider_id, model_id, updated_at) VALUES (?, ?, ?, 1)')
         .run('unknown-slot', 'openai', 'gpt-4o'),
     ).toThrow(/CHECK constraint failed/);
+  });
+
+  it('persists profile settings via explicit projection and atomic upsertMany', () => {
+    const db = openProfileDb();
+    const settings = new SettingsRepo(db);
+    const nowSpy = vi.spyOn(Date, 'now');
+
+    nowSpy.mockReturnValue(1_000);
+    settings.upsert({ key: 'theme', valueJson: '{"mode":"dark"}' });
+    expect(settings.get('theme')).toEqual({ key: 'theme', valueJson: '{"mode":"dark"}' });
+    expect(settings.get('theme')).not.toHaveProperty('updatedAt');
+
+    nowSpy.mockReturnValue(2_000);
+    settings.upsertMany([
+      { key: 'theme', valueJson: '{"mode":"light"}' },
+      { key: 'agent.maxIterations', valueJson: '25' },
+    ]);
+    expect(settings.listAll()).toEqual([
+      { key: 'agent.maxIterations', valueJson: '25' },
+      { key: 'theme', valueJson: '{"mode":"light"}' },
+    ]);
+    const auditRow = db.sqlite
+      .prepare('SELECT updated_at FROM settings WHERE key = ?')
+      .get('theme') as { updated_at: number };
+    expect(auditRow).toEqual({ updated_at: 2_000 });
+
+    expect(settings.delete('theme')).toBe(1);
+    expect(settings.get('theme')).toBeUndefined();
   });
 });

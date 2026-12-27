@@ -40,3 +40,6 @@ export type { ProviderOAuthCredentialRow } from './profile/providers/provider-oa
 
 export { ModelBindingsRepo } from './profile/providers/model-bindings.js';
 export type { ModelBindingRow } from './profile/providers/model-bindings.js';
+
+export { SettingsRepo } from './profile/settings.js';
+export type { SettingRow } from './profile/settings.js';

@@ -8,9 +8,9 @@
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     },
-    "./definition": {
-      "types": "./dist/types.d.ts",
-      "import": "./dist/types.js"
+    "./define": {
+      "import": "./dist/types.js",
+      "types": "./dist/types.d.ts"
     }
   },
   "main": "./dist/index.js",
@@ -26,7 +26,6 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
-    "@ema-agent/logging": "workspace:*",
     "@ema-agent/storage": "workspace:*",
     "zod": "^4"
   },
