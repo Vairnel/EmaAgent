@@ -1,9 +1,11 @@
 import {
+  ModelBindingsRepo,
   ProviderOAuthCredentialsRepo,
   TTSModelsRepo,
   TTSProvidersRepo,
   TTSVoicesRepo,
   type Database,
+  type ModelBindingModuleColumn,
   type NewTTSModelRow,
   type NewTTSProviderRow,
   type NewTTSVoiceRow,
@@ -83,6 +85,8 @@ function toNewProviderRow(provider: TTSProvider): NewTTSProviderRow {
   };
 }
 
+const TTS_BINDING_MODULES: readonly ModelBindingModuleColumn[] = ['tts'];
+
 /**
  * Persistence coordinator for built-in TTS provider overrides, manually configured models, and cloud voice bindings.
  * Contains zero SQL: every query and transaction goes through @ema-agent/storage repositories.
@@ -92,12 +96,14 @@ export class TTSProviderStore {
   private readonly modelsRepo: TTSModelsRepo;
   private readonly voicesRepo: TTSVoicesRepo;
   private readonly oauthRepo: ProviderOAuthCredentialsRepo;
+  private readonly bindingsRepo: ModelBindingsRepo;
 
   constructor(private readonly db: Database) {
     this.providersRepo = new TTSProvidersRepo(db);
     this.modelsRepo = new TTSModelsRepo(db);
     this.voicesRepo = new TTSVoicesRepo(db);
     this.oauthRepo = new ProviderOAuthCredentialsRepo(db);
+    this.bindingsRepo = new ModelBindingsRepo(db);
   }
 
   /** Loads saved overrides, manual models, and persisted cloud voices for known built-in TTS providers. */
@@ -168,15 +174,28 @@ export class TTSProviderStore {
   }
 
   upsertModel(providerId: string, model: TTSModel): void {
-    this.modelsRepo.upsert(toNewModelRow(providerId, model));
+    this.db.transaction(() => {
+      this.modelsRepo.upsert(toNewModelRow(providerId, model));
+      if (!model.enabled) {
+        this.bindingsRepo.deleteByModel(TTS_BINDING_MODULES, providerId, model.id);
+      }
+    });
   }
 
   setModelEnabled(providerId: string, modelId: string, enabled: boolean): void {
-    this.modelsRepo.setEnabled(providerId, modelId, enabled);
+    this.db.transaction(() => {
+      this.modelsRepo.setEnabled(providerId, modelId, enabled);
+      if (!enabled) {
+        this.bindingsRepo.deleteByModel(TTS_BINDING_MODULES, providerId, modelId);
+      }
+    });
   }
 
   deleteModel(providerId: string, modelId: string): void {
-    this.modelsRepo.delete(providerId, modelId);
+    this.db.transaction(() => {
+      this.modelsRepo.delete(providerId, modelId);
+      this.bindingsRepo.deleteByModel(TTS_BINDING_MODULES, providerId, modelId);
+    });
   }
 
   upsertVoice(voice: TTSCloudVoice): void {

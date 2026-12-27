@@ -3,6 +3,7 @@ import {
   Database,
   EmbedModelsRepo,
   EmbedProvidersRepo,
+  ModelBindingsRepo,
   RerankModelsRepo,
   RerankProvidersRepo,
   STTModelsRepo,
@@ -334,5 +335,48 @@ describe('profile embed and rerank repositories', () => {
     // Deleting by character removes all bindings for that character.
     expect(voices.deleteByCharacter('ema')).toBe(1);
     expect(voices.listAll()).toEqual([]);
+  });
+
+  it('persists model_bindings with module CHECK constraint and scoped deleteByProvider/deleteByModel', () => {
+    const db = openProfileDb();
+    const bindings = new ModelBindingsRepo(db);
+    const nowSpy = vi.spyOn(Date, 'now');
+
+    nowSpy.mockReturnValue(1_000);
+    bindings.upsert({ module: 'memory-llm', providerId: 'siliconflow', modelId: 'deepseek-v3' });
+    bindings.upsert({ module: 'vision', providerId: 'siliconflow', modelId: 'qwen-vl' });
+    bindings.upsert({ module: 'tts', providerId: 'siliconflow', modelId: 'cosyvoice' });
+
+    expect(bindings.get('vision')).toEqual({
+      module: 'vision',
+      providerId: 'siliconflow',
+      modelId: 'qwen-vl',
+    });
+    expect(bindings.get('vision')).not.toHaveProperty('updatedAt');
+    expect(bindings.listAll().map((row) => row.module)).toEqual(['memory-llm', 'tts', 'vision']);
+
+    nowSpy.mockReturnValue(2_000);
+    bindings.upsert({ module: 'vision', providerId: 'openai', modelId: 'gpt-4o' });
+    const auditRow = db.sqlite
+      .prepare('SELECT updated_at FROM model_bindings WHERE module = ?')
+      .get('vision') as { updated_at: number };
+    expect(auditRow).toEqual({ updated_at: 2_000 });
+
+    // Deleting LLM bindings for siliconflow must not touch the tts binding sharing providerId 'siliconflow'.
+    expect(bindings.deleteByProvider(['memory-llm', 'narrative-llm', 'vision'], 'siliconflow')).toBe(1);
+    expect(bindings.get('memory-llm')).toBeUndefined();
+    expect(bindings.get('tts')?.providerId).toBe('siliconflow');
+
+    expect(bindings.deleteByModel(['vision'], 'openai', 'gpt-4o')).toBe(1);
+    expect(bindings.get('vision')).toBeUndefined();
+
+    expect(bindings.delete('tts')).toBe(1);
+    expect(bindings.listAll()).toEqual([]);
+
+    expect(() =>
+      db.sqlite
+        .prepare('INSERT INTO model_bindings (module, provider_id, model_id, updated_at) VALUES (?, ?, ?, 1)')
+        .run('unknown-slot', 'openai', 'gpt-4o'),
+    ).toThrow(/CHECK constraint failed/);
   });
 });

@@ -1,8 +1,10 @@
 import {
+  ModelBindingsRepo,
   ProviderOAuthCredentialsRepo,
   RerankModelsRepo,
   RerankProvidersRepo,
   type Database,
+  type ModelBindingModuleColumn,
   type NewRerankModelRow,
   type NewRerankProviderRow,
   type RerankModelRow,
@@ -54,6 +56,8 @@ function toNewProviderRow(provider: RerankProvider): NewRerankProviderRow {
   };
 }
 
+const RERANK_BINDING_MODULES: readonly ModelBindingModuleColumn[] = ['narrative-rerank'];
+
 /**
  * Persistence coordinator for rerank providers and models.
  * Contains zero SQL: every query and transaction goes through @ema-agent/storage repositories.
@@ -62,11 +66,13 @@ export class RerankProviderStore {
   private readonly providersRepo: RerankProvidersRepo;
   private readonly modelsRepo: RerankModelsRepo;
   private readonly oauthRepo: ProviderOAuthCredentialsRepo;
+  private readonly bindingsRepo: ModelBindingsRepo;
 
   constructor(private readonly db: Database) {
     this.providersRepo = new RerankProvidersRepo(db);
     this.modelsRepo = new RerankModelsRepo(db);
     this.oauthRepo = new ProviderOAuthCredentialsRepo(db);
+    this.bindingsRepo = new ModelBindingsRepo(db);
   }
 
   loadAll(): StoredRerankProviders {
@@ -125,6 +131,7 @@ export class RerankProviderStore {
 
   deleteProvider(providerId: string, hadOAuth: boolean): void {
     this.db.transaction(() => {
+      this.bindingsRepo.deleteByProvider(RERANK_BINDING_MODULES, providerId);
       this.modelsRepo.deleteByProvider(providerId);
       if (hadOAuth) {
         this.oauthRepo.delete(providerId);
@@ -134,15 +141,28 @@ export class RerankProviderStore {
   }
 
   upsertModel(providerId: string, model: RerankModel): void {
-    this.modelsRepo.upsert(toNewModelRow(providerId, model));
+    this.db.transaction(() => {
+      this.modelsRepo.upsert(toNewModelRow(providerId, model));
+      if (!model.enabled) {
+        this.bindingsRepo.deleteByModel(RERANK_BINDING_MODULES, providerId, model.id);
+      }
+    });
   }
 
   setModelEnabled(providerId: string, modelId: string, enabled: boolean): void {
-    this.modelsRepo.setEnabled(providerId, modelId, enabled);
+    this.db.transaction(() => {
+      this.modelsRepo.setEnabled(providerId, modelId, enabled);
+      if (!enabled) {
+        this.bindingsRepo.deleteByModel(RERANK_BINDING_MODULES, providerId, modelId);
+      }
+    });
   }
 
   deleteModel(providerId: string, modelId: string): void {
-    this.modelsRepo.delete(providerId, modelId);
+    this.db.transaction(() => {
+      this.modelsRepo.delete(providerId, modelId);
+      this.bindingsRepo.deleteByModel(RERANK_BINDING_MODULES, providerId, modelId);
+    });
   }
 
   private syncOAuthCredential(providerId: string, auth: ProviderAuth, hadOAuth: boolean): void {

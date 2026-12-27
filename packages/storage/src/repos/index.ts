@@ -37,3 +37,6 @@ export type { TTSVoiceRow } from './profile/providers/tts-voices.js';
 
 export { ProviderOAuthCredentialsRepo } from './profile/providers/provider-oauth-credentials.js';
 export type { ProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';
+
+export { ModelBindingsRepo } from './profile/providers/model-bindings.js';
+export type { ModelBindingRow } from './profile/providers/model-bindings.js';

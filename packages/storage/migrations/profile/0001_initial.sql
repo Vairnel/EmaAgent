@@ -160,3 +160,13 @@ CREATE TABLE provider_oauth_credentials (
   account_id    TEXT,
   updated_at    INTEGER NOT NULL
 );
+
+CREATE TABLE model_bindings (
+  module      TEXT    PRIMARY KEY CHECK (module IN (
+    'memory-llm', 'narrative-llm', 'vision',
+    'narrative-embed', 'narrative-rerank', 'tts', 'stt'
+  )),
+  provider_id TEXT    NOT NULL,
+  model_id    TEXT    NOT NULL,
+  updated_at  INTEGER NOT NULL
+);

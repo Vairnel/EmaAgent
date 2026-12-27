@@ -1,8 +1,10 @@
 import {
+  ModelBindingsRepo,
   ProviderOAuthCredentialsRepo,
   STTModelsRepo,
   STTProvidersRepo,
   type Database,
+  type ModelBindingModuleColumn,
   type NewSTTModelRow,
   type NewSTTProviderRow,
   type STTModelRow,
@@ -54,6 +56,8 @@ function toNewProviderRow(provider: STTProvider): NewSTTProviderRow {
   };
 }
 
+const STT_BINDING_MODULES: readonly ModelBindingModuleColumn[] = ['stt'];
+
 /**
  * Persistence coordinator for STT providers and models.
  * Contains zero SQL: every query and transaction goes through @ema-agent/storage repositories.
@@ -62,11 +66,13 @@ export class STTProviderStore {
   private readonly providersRepo: STTProvidersRepo;
   private readonly modelsRepo: STTModelsRepo;
   private readonly oauthRepo: ProviderOAuthCredentialsRepo;
+  private readonly bindingsRepo: ModelBindingsRepo;
 
   constructor(private readonly db: Database) {
     this.providersRepo = new STTProvidersRepo(db);
     this.modelsRepo = new STTModelsRepo(db);
     this.oauthRepo = new ProviderOAuthCredentialsRepo(db);
+    this.bindingsRepo = new ModelBindingsRepo(db);
   }
 
   /** Loads all saved providers (edited built-ins + custom providers) and their manually configured models. */
@@ -129,6 +135,7 @@ export class STTProviderStore {
   /** Explicitly deletes dependent rows across tables in one transaction (SQL foreign keys are disabled). */
   deleteProvider(providerId: string): void {
     this.db.transaction(() => {
+      this.bindingsRepo.deleteByProvider(STT_BINDING_MODULES, providerId);
       this.modelsRepo.deleteByProvider(providerId);
       this.oauthRepo.delete(providerId);
       this.providersRepo.delete(providerId);
@@ -136,15 +143,28 @@ export class STTProviderStore {
   }
 
   upsertModel(providerId: string, model: STTModel): void {
-    this.modelsRepo.upsert(toNewModelRow(providerId, model));
+    this.db.transaction(() => {
+      this.modelsRepo.upsert(toNewModelRow(providerId, model));
+      if (!model.enabled) {
+        this.bindingsRepo.deleteByModel(STT_BINDING_MODULES, providerId, model.id);
+      }
+    });
   }
 
   setModelEnabled(providerId: string, modelId: string, enabled: boolean): void {
-    this.modelsRepo.setEnabled(providerId, modelId, enabled);
+    this.db.transaction(() => {
+      this.modelsRepo.setEnabled(providerId, modelId, enabled);
+      if (!enabled) {
+        this.bindingsRepo.deleteByModel(STT_BINDING_MODULES, providerId, modelId);
+      }
+    });
   }
 
   deleteModel(providerId: string, modelId: string): void {
-    this.modelsRepo.delete(providerId, modelId);
+    this.db.transaction(() => {
+      this.modelsRepo.delete(providerId, modelId);
+      this.bindingsRepo.deleteByModel(STT_BINDING_MODULES, providerId, modelId);
+    });
   }
 
   private syncOAuthCredential(providerId: string, auth: ProviderAuth): void {

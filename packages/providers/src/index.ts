@@ -97,3 +97,15 @@ export {
   isBuiltinTTSProvider,
 } from './tts/providers/index.js';
 export { TTSProviderService } from './tts/service.js';
+
+export {
+  MODEL_BINDING_MODALITIES,
+  MODEL_BINDING_MODULES,
+  ModelBindingsService,
+} from './model-bindings.js';
+export type {
+  ModelBinding,
+  ModelBindingModality,
+  ModelBindingModule,
+  ModelBindingsServiceOptions,
+} from './model-bindings.js';

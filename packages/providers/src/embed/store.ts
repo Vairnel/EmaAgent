@@ -2,10 +2,12 @@ import type { EmbedProtocol } from '@ema-agent/embed';
 import {
   EmbedModelsRepo,
   EmbedProvidersRepo,
+  ModelBindingsRepo,
   ProviderOAuthCredentialsRepo,
   type Database,
   type EmbedModelRow,
   type EmbedProviderRow,
+  type ModelBindingModuleColumn,
   type NewEmbedModelRow,
   type NewEmbedProviderRow,
 } from '@ema-agent/storage';
@@ -87,6 +89,8 @@ function toNewProviderRow(provider: EmbedProvider): NewEmbedProviderRow {
   };
 }
 
+const EMBED_BINDING_MODULES: readonly ModelBindingModuleColumn[] = ['narrative-embed'];
+
 /**
  * Persistence coordinator for embedding providers and models.
  * Contains zero SQL: every query and transaction goes through @ema-agent/storage repositories.
@@ -95,11 +99,13 @@ export class EmbedProviderStore {
   private readonly providersRepo: EmbedProvidersRepo;
   private readonly modelsRepo: EmbedModelsRepo;
   private readonly oauthRepo: ProviderOAuthCredentialsRepo;
+  private readonly bindingsRepo: ModelBindingsRepo;
 
   constructor(private readonly db: Database) {
     this.providersRepo = new EmbedProvidersRepo(db);
     this.modelsRepo = new EmbedModelsRepo(db);
     this.oauthRepo = new ProviderOAuthCredentialsRepo(db);
+    this.bindingsRepo = new ModelBindingsRepo(db);
   }
 
   loadAll(): StoredEmbedProviders {
@@ -160,6 +166,7 @@ export class EmbedProviderStore {
 
   deleteProvider(providerId: string, hadOAuth: boolean): void {
     this.db.transaction(() => {
+      this.bindingsRepo.deleteByProvider(EMBED_BINDING_MODULES, providerId);
       this.modelsRepo.deleteByProvider(providerId);
       if (hadOAuth) {
         this.oauthRepo.delete(providerId);
@@ -169,15 +176,28 @@ export class EmbedProviderStore {
   }
 
   upsertModel(providerId: string, model: EmbedModel): void {
-    this.modelsRepo.upsert(toNewModelRow(providerId, model));
+    this.db.transaction(() => {
+      this.modelsRepo.upsert(toNewModelRow(providerId, model));
+      if (!model.enabled) {
+        this.bindingsRepo.deleteByModel(EMBED_BINDING_MODULES, providerId, model.id);
+      }
+    });
   }
 
   setModelEnabled(providerId: string, modelId: string, enabled: boolean): void {
-    this.modelsRepo.setEnabled(providerId, modelId, enabled);
+    this.db.transaction(() => {
+      this.modelsRepo.setEnabled(providerId, modelId, enabled);
+      if (!enabled) {
+        this.bindingsRepo.deleteByModel(EMBED_BINDING_MODULES, providerId, modelId);
+      }
+    });
   }
 
   deleteModel(providerId: string, modelId: string): void {
-    this.modelsRepo.delete(providerId, modelId);
+    this.db.transaction(() => {
+      this.modelsRepo.delete(providerId, modelId);
+      this.bindingsRepo.deleteByModel(EMBED_BINDING_MODULES, providerId, modelId);
+    });
   }
 
   private syncOAuthCredential(providerId: string, auth: ProviderAuth, hadOAuth: boolean): void {

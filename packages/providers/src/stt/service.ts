@@ -109,23 +109,23 @@ export class STTProviderService {
     return this.requireRecord(providerId).provider;
   }
 
-  create(data: CreateSTTProviderOptions): STTProvider {
-    assertValidProviderId(data.id);
-    if (this.providers.has(data.id) || isBuiltinSTTProvider(data.id)) {
-      throw new ProviderError('provider/already_exists', `STT provider "${data.id}" already exists`);
+  create(options: CreateSTTProviderOptions): STTProvider {
+    assertValidProviderId(options.id);
+    if (this.providers.has(options.id) || isBuiltinSTTProvider(options.id)) {
+      throw new ProviderError('provider/already_exists', `STT provider "${options.id}" already exists`);
     }
 
-    const icon = normalizeOptionalText(data.icon);
-    const headers = normalizeHeaders(data.headers);
-    const extraBody = normalizeExtraBody(data.extraBody);
+    const icon = normalizeOptionalText(options.icon);
+    const headers = normalizeHeaders(options.headers);
+    const extraBody = normalizeExtraBody(options.extraBody);
 
     const provider: STTProvider = {
-      id: data.id,
-      name: normalizeProviderName(data.name),
+      id: options.id,
+      name: normalizeProviderName(options.name),
       ...(icon ? { icon } : {}),
       isBuiltin: false,
-      auth: normalizeProviderAuth(data.auth),
-      baseUrl: assertValidBaseUrl(data.baseUrl),
+      auth: normalizeProviderAuth(options.auth),
+      baseUrl: assertValidBaseUrl(options.baseUrl),
       ...(headers ? { headers } : {}),
       ...(extraBody ? { extraBody } : {}),
       models: [],
@@ -136,16 +136,16 @@ export class STTProviderService {
     return provider;
   }
 
-  update(providerId: string, data: UpdateSTTProviderOptions): STTProvider {
+  update(providerId: string, options: UpdateSTTProviderOptions): STTProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
-    const name = data.name === undefined ? current.name : normalizeProviderName(data.name);
-    const icon = data.icon === undefined ? current.icon : normalizeOptionalText(data.icon);
-    const auth = data.auth === undefined ? current.auth : normalizeProviderAuth(data.auth);
-    const baseUrl = data.baseUrl === undefined ? current.baseUrl : assertValidBaseUrl(data.baseUrl);
-    const headers = data.headers === undefined ? current.headers : normalizeHeaders(data.headers);
-    const extraBody = data.extraBody === undefined ? current.extraBody : normalizeExtraBody(data.extraBody);
+    const name = options.name === undefined ? current.name : normalizeProviderName(options.name);
+    const icon = options.icon === undefined ? current.icon : normalizeOptionalText(options.icon);
+    const auth = options.auth === undefined ? current.auth : normalizeProviderAuth(options.auth);
+    const baseUrl = options.baseUrl === undefined ? current.baseUrl : assertValidBaseUrl(options.baseUrl);
+    const headers = options.headers === undefined ? current.headers : normalizeHeaders(options.headers);
+    const extraBody = options.extraBody === undefined ? current.extraBody : normalizeExtraBody(options.extraBody);
 
     const updated: STTProvider = {
       id: current.id,
@@ -178,9 +178,9 @@ export class STTProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateSTTModelOptions): STTModel {
+  createModel(providerId: string, options: CreateSTTModelOptions): STTModel {
     const record = this.requireRecord(providerId);
-    const modelId = data.id.trim();
+    const modelId = options.id.trim();
     if (!modelId) {
       throw new ProviderError('provider/invalid_config', 'Model id cannot be empty');
     }
@@ -191,12 +191,12 @@ export class STTProviderService {
       );
     }
 
-    const name = normalizeOptionalText(data.name);
+    const name = normalizeOptionalText(options.name);
     const model: STTModel = {
       id: modelId,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? true,
+      enabled: options.enabled ?? true,
     };
 
     this.store.upsertModel(providerId, model);
@@ -205,16 +205,16 @@ export class STTProviderService {
     return model;
   }
 
-  updateModel(providerId: string, modelId: string, data: UpdateSTTModelOptions): STTModel {
+  updateModel(providerId: string, modelId: string, options: UpdateSTTModelOptions): STTModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 
-    const name = data.name === undefined ? existing.name : normalizeOptionalText(data.name);
+    const name = options.name === undefined ? existing.name : normalizeOptionalText(options.name);
     const updated: STTModel = {
       id: existing.id,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? existing.enabled,
+      enabled: options.enabled ?? existing.enabled,
     };
 
     this.store.upsertModel(providerId, updated);

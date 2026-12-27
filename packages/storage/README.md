@@ -65,6 +65,7 @@ db.close();
 | `profile` | `tts_models` | `TTSModelsRepo` | `(provider_id, id)` | Manually configured TTS models |
 | `profile` | `tts_voices` | `TTSVoicesRepo` | `(character_name, provider_id, model_id)`; `source IN ('auto', 'manual')` | One persisted cloud TTS voice ID per character under a provider and model (auto-uploaded or manually entered) |
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | Stores OAuth access/refresh tokens separately from provider protocol rows |
+| `profile` | `model_bindings` | `ModelBindingsRepo` | `module`; `module IN ('memory-llm', 'narrative-llm', 'vision', 'narrative-embed', 'narrative-rerank', 'tts', 'stt')` | Maps each application module slot to a `(provider_id, model_id)` pair; modality is derived statically from `module` |
 
 ## Core Contracts
 

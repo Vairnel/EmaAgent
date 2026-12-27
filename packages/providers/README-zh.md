@@ -2,106 +2,108 @@
 
 [English](README.md)
 
-`@ema-agent/providers` 保存模型供应商, 凭据, 协议地址, 模型参数, 以及各业务模块选用的模型. 调用方指定供应商和能力后, 本包解析出 API 包可以使用的连接.
+`@ema-agent/providers` 负责管理五个模态 (`llm`, `embed`, `rerank`, `stt`, `tts`) 的模型供应商, 凭证, 协议设置, 模型列表, 云端 TTS 音色绑定以及各业务模块的模型绑定, 并构造可直接调用的运行句柄 (`LLMStream`, `LLMComplete`, `Embed`, `Rerank`, `STT`, `TTS`).
 
-## 使用连接
+所有 SQL 读写都通过 `@ema-agent/storage` 的仓库类操作 `profile.db`. 运行要求 Node >= 22.
 
-宿主提供已经完成迁移的 `@ema-agent/storage` profile `Database`.
+## 使用方式
+
+传入已经完成迁移的 `@ema-agent/storage` profile `Database`, 启动时对每个模态服务调用一次 `init()`, 再把五个模态服务组装给 `ModelBindingsService`.
 
 ```ts
-import { Providers } from '@ema-agent/providers';
+import { Database } from '@ema-agent/storage';
+import {
+  EmbedProviderService,
+  LLMProviderService,
+  ModelBindingsService,
+  RerankProviderService,
+  STTProviderService,
+  TTSProviderService,
+} from '@ema-agent/providers';
 
-const providers = new Providers(profileDb);
-providers.create({
-  id: 'local-models',
-  name: 'Local models',
-  authType: 'none',
-  capability: {
-    capability: 'embed',
-    protocol: 'openai-embed',
-    baseUrl: 'http://127.0.0.1:8080/v1',
-  },
+const db = new Database({ kind: 'profile', path: profileDbPath });
+db.migrate();
+
+const llm = new LLMProviderService(db, devModelsCachePath);
+const embed = new EmbedProviderService(db);
+const rerank = new RerankProviderService(db);
+const stt = new STTProviderService(db);
+const tts = new TTSProviderService(db);
+
+llm.init();
+embed.init();
+rerank.init();
+stt.init();
+tts.init();
+
+const bindings = new ModelBindingsService({ db, llm, embed, rerank, stt, tts });
+
+llm.update('siliconflow', { auth: { type: 'api_key', apiKey: 'sk-...' } });
+llm.createModel('siliconflow', {
+  id: 'Qwen/Qwen2.5-VL-72B-Instruct',
+  contextWindow: 32_768,
+  supportsImage: true,
 });
+bindings.set('vision', 'siliconflow', 'Qwen/Qwen2.5-VL-72B-Instruct');
 
-const connection = providers.resolveConnection('local-models', 'embed');
-// { providerId, protocol, baseUrl, apiKey? }
+const visionComplete = llm.createCompletion('siliconflow', 'Qwen/Qwen2.5-VL-72B-Instruct', 'off');
 ```
 
-调用方把连接和模型 ID 交给 `createEmbedCall`, `createRerankCall`, `createTTSCall`, `createSTTCall` 或 LLM/Vision 的入口. 各能力分别选择协议和地址, 同一供应商的能力共用一份凭据.
+## 服务入口与持久化表
 
-浏览器代码从 `@ema-agent/providers/types` 导入运行时常量. 这个入口对 Storage 只有类型依赖. 主入口会构造数据库 Repo, 用于 Server.
+| 服务类 | 内置供应商 | 核心操作 | `profile.db` 表 |
+| --- | --- | --- | --- |
+| `LLMProviderService` | 10 家 (`openai`, `anthropic`, `gemini`, `deepseek`, `kimi`, `zhipu`, `qwen`, `siliconflow`, `openrouter`, `ollama`) + 自定义 | 增删改查, `switchProtocol`, `fetchDevModels`, `fetchRemoteModels`, `validate`, `createStream`, `createCompletion` | `llm_providers`, `llm_models`, `provider_oauth_credentials` |
+| `EmbedProviderService` | 6 家 (`openai`, `siliconflow`, `qwen`, `zhipu`, `gemini`, `ollama`) + 自定义 | 增删改查, `validate` (返回 `actualDim`), `createEmbed` | `embed_providers`, `embed_models`, `provider_oauth_credentials` |
+| `RerankProviderService` | 3 家 (`siliconflow`, `cohere`, `jina`) + 自定义 | 增删改查, `validate`, `createRerank` | `rerank_providers`, `rerank_models`, `provider_oauth_credentials` |
+| `STTProviderService` | 3 家 (`openai`, `siliconflow`, `groq`) + 自定义 | 增删改查, `validate` (0.5 秒静音 WAV 探活), `createSTT` | `stt_providers`, `stt_models`, `provider_oauth_credentials` |
+| `TTSProviderService` | 3 家 (`siliconflow`, `dashscope`, `gpt-sovits`), 仅限内置 | `update`, 模型增删改查, 云端音色管理/`prepareVoice`/`refreshVoice`, `validate`, `createTTS` | `tts_providers`, `tts_models`, `tts_voices`, `provider_oauth_credentials` |
+| `ModelBindingsService` | 无 | 7 个业务槽位的 `get`, `list`, `set`, `delete` | `model_bindings` |
 
-## 保存的数据与公开操作
+## 核心约定
 
-| 入口 | 操作 | 保存的数据 |
-| --- | --- | --- |
-| `Providers` | 创建, 修改, 删除, 列出供应商, 解析连接, 保存探活结果 | `providers`, `provider_capabilities`, `provider_protocols`, `provider_health` |
-| `ProviderModels` | 保存手填模型, 启停, 删除, 同步目录 | `provider_models` |
-| `ModelBindings` | 设置, 读取, 列出, 删除业务模块选用的模型 | `model_bindings` |
-| `ModelsDevCatalog` | 解析目录, 按供应商和模型查询条目 | 从 JSON 文件读取的内存目录 |
+### 内置供应商懒入库
 
-Storage Repo 读写 `profile.db`. 内置供应商由 Storage 迁移插入, 后续与自建供应商使用相同操作. 凭据以明文保存. Server 的供应商列表返回 `hasKey`, 详情返回完整的 `keyValue` 供编辑.
+内置供应商的默认配置直接写在代码里. `init()` 将内置默认值加载到内存, 并用 SQLite 中实际存在的行覆盖它们; 从未修改过的内置供应商不会预先写入 `profile.db`. 只有当用户首次编辑内置供应商或切换其 LLM 协议时, 才按需落库. 内置供应商禁止删除 (`provider/builtin_protected`), 自定义供应商也不能复用内置 ID (`provider/already_exists`).
 
-模型通过 `(providerId, capability, modelId)` 确定. LLM 与 Vision 保存上下文窗口及能力参数, Embedding 保存维度, Rerank 保存可选的 `maxChunks`. 已保存模型中, 未知的可选能力保持 `null`, 不当作 `false`.
+### LLM 协议切换, 远端模型发现与 `models.dev` 缓存
 
-`create()` 一次配置一个能力. ID 已存在时追加缺少的能力, 并可更新共享凭据; 供应商原有名称与认证方式保持不变. 同一 ID 和能力不能重复创建. 新建能力必须明确填写协议和 `baseUrl`.
+- **多协议切换**: 单个 LLM 供应商可支持多种协议 (`completions`, `responses`, `anthropic`, `gemini`). `switchProtocol()` 在单事务中切换当前激活协议, 同时保留非激活协议行, 切回时保留用户改过的 `baseUrl` 和协议开关. `update()` 不允许直接修改 `protocol.type`.
+- **方案 A 模型持久化**: 手动添加或编辑过的模型 (`source: 'manual'`) 无论启用或禁用都会保留在 SQLite 中, 避免丢失手填参数. 通过 `fetchRemoteModels()` 发现的远端模型 (`source: 'remote'`) 仅在 `enabled: true` 时落库; 禁用远端模型时会删除 SQLite 行, 本次运行期内保留在内存中显示为禁用状态.
+- **共享 `models.dev` 缓存**: `loadDevModelsFromFile()` 从本地 JSON 文件加载模块级 `devModelsCache`; `fetchDevModels()` 从 `models.dev/api.json` 拉取更新, 具备并发单飞复用, 30 秒响应头超时与 8 MiB 体积上限, 原子落盘后为远端 LLM 模型补全上下文与能力字段, 且绝不覆盖 `'manual'` 模型.
+- **厂商思考字段钩子**: `LLMProvider.buildThinkingBody` 是仅后端使用的钩子 (`JSON.stringify()` 序列化给前端时会自动忽略), 用于在 Chat Completions 协议上把 `ThinkingMode` 映射为各家请求体字段; 用户填写的 `extraBody` 最后合并, 优先级最高.
 
-`activeProtocol` 为 undefined 表示能力停用, 已配置协议保留. 删除当前协议后切换到剩余第一项, 不能删除全部协议. 更新时 `key: undefined` 保留凭据, `key: null` 清空凭据.
+### 手填模型模态 (`embed`, `rerank`, `stt`, `tts`)
 
-`resolveConnection()` 要求有选中的协议及地址, `bearer` 认证还要求凭据. 返回的是配置, 不表示网络测试已经成功.
+- `embed`, `rerank`, `stt`, `tts` 的模型全部为 `source: 'manual'`, 不拉取远端模型列表.
+- 这四个模态的 `validate()` 必须显式传入 `modelId` 发起真实探活 (`embed` 检测连通性并返回 `actualDim`; `rerank` 发起最小重排请求; `stt` 发送内存构造的 0.5 秒 16 kHz 单声道静音 WAV; `tts` 合成短句验证音频流出).
+- `TTSProviderService` 只提供三个显式实现且支持参考音频音色克隆的内置协议 (`siliconflow`, `dashscope`, `gpt-sovits`); 用户直接编辑它们的凭证, `baseUrl`, 请求头, `extraBody` 和模型列表, 不支持新建任意自定义 TTS 供应商.
 
-Provider 的 `id`, 显示名称 `name`, 能力的 `modelsDevId` 含义不同. ID 用于保存引用, 名称用于界面显示, `modelsDevId` 用于选择外部目录. 内置国内站使用 `siliconflow-cn` / `SiliconFlow-CN` 和 `moonshotai-cn` / `Moonshot Kimi-CN`, 目录 ID 与 Provider ID 一致. 图标键仍为 `siliconflow` 和 `moonshot`. 这些预置由 Storage 初始化直接写入.
+### 云端 TTS 音色管理 (`tts_voices`)
 
-DeepSeek 同时提供 LLM 和 Vision 能力, 目录关联为 `deepseek`. 两者默认使用 Chat Completions, 同时配置 Anthropic 兼容地址. Vision 从目录中只导入支持图片输入的模型, 初始化不选择, 启用或绑定具体模型.
+- 每个 `(characterName, providerId, modelId)` 最多持久化一条 `TTSCloudVoice` (`source: 'auto' | 'manual'`). 本地 GPT-SoVITS 不入库.
+- 各厂商的音色上传与删除钩子 (`uploadVoice`, `deleteVoice`) 直接挂在 `TTSProvider` 上, 仅后端调用 (`gpt-sovits` 省略, `JSON.stringify()` 自动忽略).
+- `prepareVoice()` 在本地协议直接返回 `TTSLocalVoice`; 在云端协议中, 若已有持久化记录则直接复用 (即使本地参考音频已删除或未传), 否则单飞调用 `provider.uploadVoice()` 上传并存为 `'auto'`.
+- `refreshVoice()` 先上传并保存新 ID, 再尽力删除被替换的旧 `'auto'` 远端音色. `setManualVoice()` 用 `source: 'manual'` 覆盖该槽位. `invalidateAutoVoice()` 只清理 `'auto'` 行, 不会误删用户手填的云端音色 ID.
+- 修改 TTS 供应商 API Key 不会清空 `tts_voices` (同账号/工作区轮换 Key 时已有云端音色依然有效). 若切换账号或地域导致 `tts/voice_not_found`, 调用方清理 `'auto'` 记录并重试一次, `'manual'` 记录则直接把错误暴露给用户.
 
-LLM 和 Vision 创建时接受可选的 `modelsDevId`. 更新时省略表示保留, 传 `null` 表示清空. 清空或更换关联不删除已有模型和绑定, 也不更换 API 地址. 没有关联时手动添加模型.
+### 业务模块绑定 (`model_bindings`) 与 Vision
 
-## 模型与绑定
+- `ModelBindingsService` 管理 7 个固定业务槽位, 通过 `MODEL_BINDING_MODALITIES` 静态映射到 5 个模态:
+  - `llm`: `'memory-llm'`, `'narrative-llm'`, `'vision'`
+  - `embed`: `'narrative-embed'`
+  - `rerank`: `'narrative-rerank'`
+  - `stt`: `'stt'`
+  - `tts`: `'tts'`
+- Vision 直接复用 `LLMProviderService`, 不再重复维护独立供应商与模型表: `bindings.set('vision', providerId, modelId)` 要求目标 LLM 模型已启用且 `supportsImage === true`.
+- `ModelBindingsService` 直接读库不做内存缓存 (表内最多 7 行). 各模态 store 在删除自定义供应商, 删除或禁用模型, 以及把 LLM 模型的 `supportsImage` 改为 `false` (仅解绑 `'vision'`) 时, 会在同一个 SQLite 事务里同步清除受影响的绑定行.
 
-手填模型的 `source` 为 `'user'`, 首次保存时启用. 再次保存会更新参数, 保留启用状态. 目录模型的 `source` 为 `'dev'`, 参数通过目录同步更新. 两种模型都可启停和删除.
-
-`ModelBindings.set()` 根据业务模块名确定能力, 只接受该能力下已启用的模型. Server 的绑定路由还会在保存前解析连接. `/available/:capability` 路由列出连接可解析的已启用模型.
-
-删除供应商, 停用能力, 停用或删除模型前, 会检查已保存的业务模块绑定. 存在冲突时抛出带 `conflicts` 的 `ProviderError`, 设置页据此提示先换绑或解绑. 这里检查的是业务模块绑定, 不是 Session 的模型选择.
-
-探活结果按 `(providerId, capability)` 分别保存. Server 执行网络测试, 再把结果交给 `recordHealth()`.
-
-修改共享凭据, 认证方式, 当前协议或当前地址时, 在保存配置的同一事务中清除受影响的旧探活结果. 修改显示名称或目录关联不会使连接结果失效.
-
-未显式指定模型时, Server Ping 按列表顺序取第一个启用模型; 全部禁用时取第一行. LLM/Vision 模型池为空时可回退到目录第一项, 其他能力需要手动添加模型. Vision Ping 只发文本请求, 成功不代表图片能力或 Vision 绑定已验证.
-
-## 目录刷新与窗口更新
-
-`loadModelsDevCatalog(filePath)` 读取指定缓存文件. 文件不存在或无法读取时返回空目录, 数据库中已保存的模型仍可使用. 目录查询使用 `modelsDevId` 和模型 ID, 因为不同供应商对同名模型的参数描述可能不同.
-
-`refreshModelsDevCatalog(catalog, filePath)` 在 30 秒超时内下载完整目录, 读完后拒绝大于 8 MiB 的响应, 并拒绝解析后没有可用条目的目录. 内容变化时通过临时文件替换缓存, 再更新原有目录对象. 下载, 解析或保存文件失败时保留当前目录.
-
-Server 按以下顺序处理刷新:
-
-```text
-设置页请求刷新某供应商的 LLM 或 Vision 模型
-  -> Server 共用尚未完成的目录下载
-  -> refreshModelsDevCatalog 保存 JSON 并更新共享目录
-  -> syncDevModels(providerId, capability) 在一次 SQL 事务中保存该范围
-  -> Server 发布 provider_models_changed
-  -> Desktop 重新读取模型列表
-```
-
-同步时新目录模型默认停用, 已有启用状态保留, 手填模型不改, 缺少有效上下文窗口的条目跳过, 新目录里消失的模型不自动删除. Embedding, Rerank, TTS 和 STT 的模型由用户手填.
-
-未关联目录或目录供应商不存在时, 返回带可读说明的配置错误. 已存在的目录供应商没有符合条件的 Vision 模型时返回空列表, 不报模型不存在. 刷新使用 models.dev, 不调用供应商混合多种能力的 `/models` 接口. Desktop 后台重读时保留已有卡片, 只有首次加载用 loading 替换列表.
-
-SQL 同步失败时撤回该范围的数据库修改. 已保存的目录文件保留, 可供重试使用. 刷新目录不会自动更换已绑定的模型.
-
-Provider 操作本身不发布窗口事件. Server 保存成功后发布对应的 `ProviderEvent`: `provider_config_changed`, `provider_models_changed`, `model_bindings_changed` 或 `provider_health_changed`.
-
-## 阅读与验证
-
-先看 [types.ts](types.ts) 中的能力, 协议名称和 `ProviderConnection`, 再看 [providers.ts](providers.ts), [models.ts](models.ts) 和 [modelBindings.ts](modelBindings.ts) 中的保存操作. [catalog/modelsDevCatalog.ts](catalog/modelsDevCatalog.ts) 处理目录解析与文件刷新. Server 的 [composition/providers.ts](../../apps/server/src/composition/providers.ts) 协调下载, [routes/providers](../../apps/server/src/routes/providers) 处理 HTTP 响应和通知.
+## 本地验证
 
 ```sh
-pnpm --filter @ema-agent/providers test
-pnpm --filter @ema-agent/server exec vitest run tests/providerCatalogRefresh.test.ts
+pnpm --filter "@ema-agent/providers..." build
+pnpm --filter "@ema-agent/providers..." typecheck
+pnpm --filter "@ema-agent/providers..." test
 ```
 
-包内测试使用真实的 profile 数据库, 检查绑定冲突, 模型同步和目录解析. Server 测试通过本地测试环境检查刷新请求和通知.
+所有测试都使用内存 SQLite 和模拟 HTTP/WebSocket 边界, 不会触碰真实用户数据或产生真实 API 费用.

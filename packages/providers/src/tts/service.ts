@@ -155,16 +155,16 @@ export class TTSProviderService {
    * Rotating an API key within the same account keeps existing cloud voices valid; if an account or
    * region change causes tts/voice_not_found, auto voices re-upload once while manual voices report the error.
    */
-  update(providerId: string, data: UpdateTTSProviderOptions): TTSProvider {
+  update(providerId: string, options: UpdateTTSProviderOptions): TTSProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
-    const name = data.name === undefined ? current.name : normalizeProviderName(data.name);
-    const icon = data.icon === undefined ? current.icon : normalizeOptionalText(data.icon);
-    const auth = data.auth === undefined ? current.auth : normalizeProviderAuth(data.auth);
-    const baseUrl = data.baseUrl === undefined ? current.baseUrl : assertValidBaseUrl(data.baseUrl);
-    const headers = data.headers === undefined ? current.headers : normalizeHeaders(data.headers);
-    const extraBody = data.extraBody === undefined ? current.extraBody : normalizeExtraBody(data.extraBody);
+    const name = options.name === undefined ? current.name : normalizeProviderName(options.name);
+    const icon = options.icon === undefined ? current.icon : normalizeOptionalText(options.icon);
+    const auth = options.auth === undefined ? current.auth : normalizeProviderAuth(options.auth);
+    const baseUrl = options.baseUrl === undefined ? current.baseUrl : assertValidBaseUrl(options.baseUrl);
+    const headers = options.headers === undefined ? current.headers : normalizeHeaders(options.headers);
+    const extraBody = options.extraBody === undefined ? current.extraBody : normalizeExtraBody(options.extraBody);
 
     const updated: TTSProvider = {
       id: current.id,
@@ -190,9 +190,9 @@ export class TTSProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateTTSModelOptions): TTSModel {
+  createModel(providerId: string, options: CreateTTSModelOptions): TTSModel {
     const record = this.requireRecord(providerId);
-    const modelId = requireNonEmptyField(data.id, 'Model id');
+    const modelId = requireNonEmptyField(options.id, 'Model id');
     if (record.models.has(modelId)) {
       throw new ProviderError(
         'provider/already_exists',
@@ -200,12 +200,12 @@ export class TTSProviderService {
       );
     }
 
-    const name = normalizeOptionalText(data.name);
+    const name = normalizeOptionalText(options.name);
     const model: TTSModel = {
       id: modelId,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? true,
+      enabled: options.enabled ?? true,
     };
 
     this.store.upsertModel(providerId, model);
@@ -214,16 +214,16 @@ export class TTSProviderService {
     return model;
   }
 
-  updateModel(providerId: string, modelId: string, data: UpdateTTSModelOptions): TTSModel {
+  updateModel(providerId: string, modelId: string, options: UpdateTTSModelOptions): TTSModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 
-    const name = data.name === undefined ? existing.name : normalizeOptionalText(data.name);
+    const name = options.name === undefined ? existing.name : normalizeOptionalText(options.name);
     const updated: TTSModel = {
       id: existing.id,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? existing.enabled,
+      enabled: options.enabled ?? existing.enabled,
     };
 
     this.store.upsertModel(providerId, updated);

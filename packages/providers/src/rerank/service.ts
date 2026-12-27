@@ -80,25 +80,25 @@ export class RerankProviderService {
     return this.requireRecord(providerId).provider;
   }
 
-  create(data: CreateRerankProviderOptions): RerankProvider {
-    assertValidProviderId(data.id);
-    if (this.providers.has(data.id) || isBuiltinRerankProvider(data.id)) {
-      throw new ProviderError('provider/already_exists', `Rerank provider "${data.id}" already exists`);
+  create(options: CreateRerankProviderOptions): RerankProvider {
+    assertValidProviderId(options.id);
+    if (this.providers.has(options.id) || isBuiltinRerankProvider(options.id)) {
+      throw new ProviderError('provider/already_exists', `Rerank provider "${options.id}" already exists`);
     }
 
-    const icon = normalizeOptionalText(data.icon);
-    const headers = normalizeHeaders(data.headers);
-    const extraBody = normalizeExtraBody(data.extraBody);
+    const icon = normalizeOptionalText(options.icon);
+    const headers = normalizeHeaders(options.headers);
+    const extraBody = normalizeExtraBody(options.extraBody);
 
     const provider: RerankProvider = {
-      id: data.id,
-      name: normalizeProviderName(data.name),
+      id: options.id,
+      name: normalizeProviderName(options.name),
       ...(icon ? { icon } : {}),
       isBuiltin: false,
-      auth: normalizeProviderAuth(data.auth),
+      auth: normalizeProviderAuth(options.auth),
       ...(headers ? { headers } : {}),
       ...(extraBody ? { extraBody } : {}),
-      baseUrl: assertValidBaseUrl(data.baseUrl),
+      baseUrl: assertValidBaseUrl(options.baseUrl),
       models: [],
     };
 
@@ -107,16 +107,16 @@ export class RerankProviderService {
     return provider;
   }
 
-  update(providerId: string, data: UpdateRerankProviderOptions): RerankProvider {
+  update(providerId: string, options: UpdateRerankProviderOptions): RerankProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
-    const name = data.name === undefined ? current.name : normalizeProviderName(data.name);
-    const icon = data.icon === undefined ? current.icon : normalizeOptionalText(data.icon);
-    const auth = data.auth === undefined ? current.auth : normalizeProviderAuth(data.auth);
-    const baseUrl = data.baseUrl === undefined ? current.baseUrl : assertValidBaseUrl(data.baseUrl);
-    const headers = data.headers === undefined ? current.headers : normalizeHeaders(data.headers);
-    const extraBody = data.extraBody === undefined ? current.extraBody : normalizeExtraBody(data.extraBody);
+    const name = options.name === undefined ? current.name : normalizeProviderName(options.name);
+    const icon = options.icon === undefined ? current.icon : normalizeOptionalText(options.icon);
+    const auth = options.auth === undefined ? current.auth : normalizeProviderAuth(options.auth);
+    const baseUrl = options.baseUrl === undefined ? current.baseUrl : assertValidBaseUrl(options.baseUrl);
+    const headers = options.headers === undefined ? current.headers : normalizeHeaders(options.headers);
+    const extraBody = options.extraBody === undefined ? current.extraBody : normalizeExtraBody(options.extraBody);
 
     const updated: RerankProvider = {
       id: current.id,
@@ -149,9 +149,9 @@ export class RerankProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateRerankModelOptions): RerankModel {
+  createModel(providerId: string, options: CreateRerankModelOptions): RerankModel {
     const record = this.requireRecord(providerId);
-    const modelId = data.id.trim();
+    const modelId = options.id.trim();
     if (!modelId) {
       throw new ProviderError('provider/invalid_config', 'Model id cannot be empty');
     }
@@ -162,12 +162,12 @@ export class RerankProviderService {
       );
     }
 
-    const name = normalizeOptionalText(data.name);
+    const name = normalizeOptionalText(options.name);
     const model: RerankModel = {
       id: modelId,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? true,
+      enabled: options.enabled ?? true,
     };
 
     this.store.upsertModel(providerId, model);
@@ -176,16 +176,16 @@ export class RerankProviderService {
     return model;
   }
 
-  updateModel(providerId: string, modelId: string, data: UpdateRerankModelOptions): RerankModel {
+  updateModel(providerId: string, modelId: string, options: UpdateRerankModelOptions): RerankModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 
-    const name = data.name === undefined ? existing.name : normalizeOptionalText(data.name);
+    const name = options.name === undefined ? existing.name : normalizeOptionalText(options.name);
     const updated: RerankModel = {
       id: existing.id,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? existing.enabled,
+      enabled: options.enabled ?? existing.enabled,
     };
 
     this.store.upsertModel(providerId, updated);

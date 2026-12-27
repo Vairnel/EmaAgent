@@ -91,26 +91,26 @@ export class EmbedProviderService {
     return this.requireRecord(providerId).provider;
   }
 
-  create(data: CreateEmbedProviderOptions): EmbedProvider {
-    assertValidProviderId(data.id);
-    if (this.providers.has(data.id) || isBuiltinEmbedProvider(data.id)) {
-      throw new ProviderError('provider/already_exists', `Embedding provider "${data.id}" already exists`);
+  create(options: CreateEmbedProviderOptions): EmbedProvider {
+    assertValidProviderId(options.id);
+    if (this.providers.has(options.id) || isBuiltinEmbedProvider(options.id)) {
+      throw new ProviderError('provider/already_exists', `Embedding provider "${options.id}" already exists`);
     }
 
-    const template = resolveEmbedProviderTemplate(data.id);
-    const icon = normalizeOptionalText(data.icon);
-    const headers = normalizeHeaders(data.headers);
-    const extraBody = normalizeExtraBody(data.extraBody);
+    const template = resolveEmbedProviderTemplate(options.id);
+    const icon = normalizeOptionalText(options.icon);
+    const headers = normalizeHeaders(options.headers);
+    const extraBody = normalizeExtraBody(options.extraBody);
 
     const provider: EmbedProvider = {
-      id: data.id,
-      name: normalizeProviderName(data.name),
+      id: options.id,
+      name: normalizeProviderName(options.name),
       ...(icon ? { icon } : {}),
       isBuiltin: false,
-      auth: normalizeProviderAuth(data.auth),
+      auth: normalizeProviderAuth(options.auth),
       ...(headers ? { headers } : {}),
       ...(extraBody ? { extraBody } : {}),
-      protocol: normalizeEmbedProtocol(data.protocol),
+      protocol: normalizeEmbedProtocol(options.protocol),
       supportedProtocols: template.supportedProtocols,
       models: [],
     };
@@ -120,27 +120,27 @@ export class EmbedProviderService {
     return provider;
   }
 
-  update(providerId: string, data: UpdateEmbedProviderOptions): EmbedProvider {
+  update(providerId: string, options: UpdateEmbedProviderOptions): EmbedProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
     let protocol = current.protocol;
-    if (data.protocol !== undefined) {
-      const supported = current.supportedProtocols.some((entry) => entry.type === data.protocol!.type);
+    if (options.protocol !== undefined) {
+      const supported = current.supportedProtocols.some((entry) => entry.type === options.protocol!.type);
       if (!supported) {
         throw new ProviderError(
           'provider/protocol_unsupported',
-          `Embedding provider "${providerId}" does not support protocol "${data.protocol.type}"`,
+          `Embedding provider "${providerId}" does not support protocol "${options.protocol.type}"`,
         );
       }
-      protocol = normalizeEmbedProtocol(data.protocol);
+      protocol = normalizeEmbedProtocol(options.protocol);
     }
 
-    const name = data.name === undefined ? current.name : normalizeProviderName(data.name);
-    const icon = data.icon === undefined ? current.icon : normalizeOptionalText(data.icon);
-    const auth = data.auth === undefined ? current.auth : normalizeProviderAuth(data.auth);
-    const headers = data.headers === undefined ? current.headers : normalizeHeaders(data.headers);
-    const extraBody = data.extraBody === undefined ? current.extraBody : normalizeExtraBody(data.extraBody);
+    const name = options.name === undefined ? current.name : normalizeProviderName(options.name);
+    const icon = options.icon === undefined ? current.icon : normalizeOptionalText(options.icon);
+    const auth = options.auth === undefined ? current.auth : normalizeProviderAuth(options.auth);
+    const headers = options.headers === undefined ? current.headers : normalizeHeaders(options.headers);
+    const extraBody = options.extraBody === undefined ? current.extraBody : normalizeExtraBody(options.extraBody);
 
     const updated: EmbedProvider = {
       id: current.id,
@@ -174,9 +174,9 @@ export class EmbedProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateEmbedModelOptions): EmbedModel {
+  createModel(providerId: string, options: CreateEmbedModelOptions): EmbedModel {
     const record = this.requireRecord(providerId);
-    const modelId = data.id.trim();
+    const modelId = options.id.trim();
     if (!modelId) {
       throw new ProviderError('provider/invalid_config', 'Model id cannot be empty');
     }
@@ -187,14 +187,14 @@ export class EmbedProviderService {
       );
     }
 
-    const dim = assertPositiveInteger(data.dim, 'dim');
-    const name = normalizeOptionalText(data.name);
+    const dim = assertPositiveInteger(options.dim, 'dim');
+    const name = normalizeOptionalText(options.name);
 
     const model: EmbedModel = {
       id: modelId,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? true,
+      enabled: options.enabled ?? true,
       dim,
     };
 
@@ -204,18 +204,18 @@ export class EmbedProviderService {
     return model;
   }
 
-  updateModel(providerId: string, modelId: string, data: UpdateEmbedModelOptions): EmbedModel {
+  updateModel(providerId: string, modelId: string, options: UpdateEmbedModelOptions): EmbedModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 
-    const name = data.name === undefined ? existing.name : normalizeOptionalText(data.name);
-    const dim = data.dim === undefined ? existing.dim : assertPositiveInteger(data.dim, 'dim');
+    const name = options.name === undefined ? existing.name : normalizeOptionalText(options.name);
+    const dim = options.dim === undefined ? existing.dim : assertPositiveInteger(options.dim, 'dim');
 
     const updated: EmbedModel = {
       id: existing.id,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? existing.enabled,
+      enabled: options.enabled ?? existing.enabled,
       dim,
     };
 

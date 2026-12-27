@@ -11,7 +11,7 @@ import { qwenLLMProvider } from './qwen/index.js';
 import { siliconflowLLMProvider } from './siliconflow/index.js';
 import { zhipuLLMProvider } from './zhipu/index.js';
 
-/** Built-in LLM providers seeded into SQLite on startup when absent. */
+/** Built-in LLM provider defaults kept in memory and persisted lazily to SQLite on first edit. */
 export const BUILTIN_LLM_PROVIDERS: readonly LLMProvider[] = [
   openaiLLMProvider,
   anthropicLLMProvider,

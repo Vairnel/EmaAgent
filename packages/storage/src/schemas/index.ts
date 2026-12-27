@@ -57,3 +57,9 @@ export type {
 
 export { providerOAuthCredentialsTable } from './profile/providers/provider-oauth-credentials.js';
 export type { NewProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';
+
+export { modelBindingsTable } from './profile/providers/model-bindings.js';
+export type {
+  ModelBindingModuleColumn,
+  NewModelBindingRow,
+} from './profile/providers/model-bindings.js';

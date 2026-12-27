@@ -166,28 +166,28 @@ export class LLMProviderService {
     return this.requireRecord(providerId).provider;
   }
 
-  create(data: CreateLLMProviderOptions): LLMProvider {
-    assertValidProviderId(data.id);
-    if (this.providers.has(data.id) || isBuiltinLLMProvider(data.id)) {
-      throw new ProviderError('provider/already_exists', `LLM provider "${data.id}" already exists`);
+  create(options: CreateLLMProviderOptions): LLMProvider {
+    assertValidProviderId(options.id);
+    if (this.providers.has(options.id) || isBuiltinLLMProvider(options.id)) {
+      throw new ProviderError('provider/already_exists', `LLM provider "${options.id}" already exists`);
     }
 
-    const template = resolveLLMProviderTemplate(data.id);
-    const icon = normalizeOptionalText(data.icon);
-    const devId = normalizeOptionalText(data.devId);
-    const headers = normalizeHeaders(data.headers);
-    const extraBody = normalizeExtraBody(data.extraBody);
+    const template = resolveLLMProviderTemplate(options.id);
+    const icon = normalizeOptionalText(options.icon);
+    const devId = normalizeOptionalText(options.devId);
+    const headers = normalizeHeaders(options.headers);
+    const extraBody = normalizeExtraBody(options.extraBody);
 
     const provider: LLMProvider = {
-      id: data.id,
-      name: normalizeProviderName(data.name),
+      id: options.id,
+      name: normalizeProviderName(options.name),
       ...(icon ? { icon } : {}),
       ...(devId ? { devId } : {}),
       isBuiltin: false,
-      auth: normalizeProviderAuth(data.auth),
+      auth: normalizeProviderAuth(options.auth),
       ...(headers ? { headers } : {}),
       ...(extraBody ? { extraBody } : {}),
-      protocol: normalizeProtocol(data.protocol),
+      protocol: normalizeProtocol(options.protocol),
       supportedProtocols: template.supportedProtocols,
       models: [],
       ...(template.buildThinkingBody ? { buildThinkingBody: template.buildThinkingBody } : {}),
@@ -198,24 +198,24 @@ export class LLMProviderService {
     return provider;
   }
 
-  update(providerId: string, data: UpdateLLMProviderOptions): LLMProvider {
+  update(providerId: string, options: UpdateLLMProviderOptions): LLMProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
-    if (data.protocol && data.protocol.type !== current.protocol.type) {
+    if (options.protocol && options.protocol.type !== current.protocol.type) {
       throw new ProviderError(
         'provider/invalid_config',
-        `Cannot change protocol type from "${current.protocol.type}" to "${data.protocol.type}" via update(); call switchProtocol() instead`,
+        `Cannot change protocol type from "${current.protocol.type}" to "${options.protocol.type}" via update(); call switchProtocol() instead`,
       );
     }
 
-    const name = data.name === undefined ? current.name : normalizeProviderName(data.name);
-    const icon = data.icon === undefined ? current.icon : normalizeOptionalText(data.icon);
-    const devId = data.devId === undefined ? current.devId : normalizeOptionalText(data.devId);
-    const auth = data.auth === undefined ? current.auth : normalizeProviderAuth(data.auth);
-    const protocol = data.protocol === undefined ? current.protocol : normalizeProtocol(data.protocol);
-    const headers = data.headers === undefined ? current.headers : normalizeHeaders(data.headers);
-    const extraBody = data.extraBody === undefined ? current.extraBody : normalizeExtraBody(data.extraBody);
+    const name = options.name === undefined ? current.name : normalizeProviderName(options.name);
+    const icon = options.icon === undefined ? current.icon : normalizeOptionalText(options.icon);
+    const devId = options.devId === undefined ? current.devId : normalizeOptionalText(options.devId);
+    const auth = options.auth === undefined ? current.auth : normalizeProviderAuth(options.auth);
+    const protocol = options.protocol === undefined ? current.protocol : normalizeProtocol(options.protocol);
+    const headers = options.headers === undefined ? current.headers : normalizeHeaders(options.headers);
+    const extraBody = options.extraBody === undefined ? current.extraBody : normalizeExtraBody(options.extraBody);
 
     const updated: LLMProvider = {
       id: current.id,
@@ -278,9 +278,9 @@ export class LLMProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateLLMModelOptions): LLMModel {
+  createModel(providerId: string, options: CreateLLMModelOptions): LLMModel {
     const record = this.requireRecord(providerId);
-    const modelId = data.id.trim();
+    const modelId = options.id.trim();
     if (!modelId) {
       throw new ProviderError('provider/invalid_config', 'Model id cannot be empty');
     }
@@ -292,25 +292,25 @@ export class LLMProviderService {
       );
     }
 
-    const contextWindow = assertPositiveInteger(data.contextWindow, 'contextWindow');
-    const maxOutput = data.maxOutput === undefined
+    const contextWindow = assertPositiveInteger(options.contextWindow, 'contextWindow');
+    const maxOutput = options.maxOutput === undefined
       ? undefined
-      : assertPositiveInteger(data.maxOutput, 'maxOutput');
-    const name = normalizeOptionalText(data.name);
+      : assertPositiveInteger(options.maxOutput, 'maxOutput');
+    const name = normalizeOptionalText(options.name);
 
     const model: LLMModel = {
       id: modelId,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? true,
+      enabled: options.enabled ?? true,
       contextWindow,
       ...(maxOutput !== undefined ? { maxOutput } : {}),
-      supportsTools: data.supportsTools ?? true,
-      supportsImage: data.supportsImage ?? false,
-      supportsAudio: data.supportsAudio ?? false,
-      supportsVideo: data.supportsVideo ?? false,
-      supportsThinking: data.supportsThinking ?? false,
-      supportsTemperature: data.supportsTemperature ?? true,
+      supportsTools: options.supportsTools ?? true,
+      supportsImage: options.supportsImage ?? false,
+      supportsAudio: options.supportsAudio ?? false,
+      supportsVideo: options.supportsVideo ?? false,
+      supportsThinking: options.supportsThinking ?? false,
+      supportsTemperature: options.supportsTemperature ?? true,
     };
 
     this.store.upsertModel(providerId, model);
@@ -323,33 +323,33 @@ export class LLMProviderService {
    * Edits a manual or discovered remote model and persists it as source: 'manual' in SQLite
    * so future remote model refreshes never overwrite user changes.
    */
-  updateModel(providerId: string, modelId: string, data: UpdateLLMModelOptions): LLMModel {
+  updateModel(providerId: string, modelId: string, options: UpdateLLMModelOptions): LLMModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 
-    const name = data.name === undefined ? existing.name : normalizeOptionalText(data.name);
-    const contextWindow = data.contextWindow === undefined
+    const name = options.name === undefined ? existing.name : normalizeOptionalText(options.name);
+    const contextWindow = options.contextWindow === undefined
       ? existing.contextWindow
-      : assertPositiveInteger(data.contextWindow, 'contextWindow');
-    const maxOutput = data.maxOutput === undefined
+      : assertPositiveInteger(options.contextWindow, 'contextWindow');
+    const maxOutput = options.maxOutput === undefined
       ? existing.maxOutput
-      : data.maxOutput === null
+      : options.maxOutput === null
         ? undefined
-        : assertPositiveInteger(data.maxOutput, 'maxOutput');
+        : assertPositiveInteger(options.maxOutput, 'maxOutput');
 
     const updated: LLMModel = {
       id: existing.id,
       ...(name ? { name } : {}),
       source: 'manual',
-      enabled: data.enabled ?? existing.enabled,
+      enabled: options.enabled ?? existing.enabled,
       contextWindow,
       ...(maxOutput !== undefined ? { maxOutput } : {}),
-      supportsTools: data.supportsTools ?? existing.supportsTools,
-      supportsImage: data.supportsImage ?? existing.supportsImage,
-      supportsAudio: data.supportsAudio ?? existing.supportsAudio,
-      supportsVideo: data.supportsVideo ?? existing.supportsVideo,
-      supportsThinking: data.supportsThinking ?? existing.supportsThinking,
-      supportsTemperature: data.supportsTemperature ?? existing.supportsTemperature,
+      supportsTools: options.supportsTools ?? existing.supportsTools,
+      supportsImage: options.supportsImage ?? existing.supportsImage,
+      supportsAudio: options.supportsAudio ?? existing.supportsAudio,
+      supportsVideo: options.supportsVideo ?? existing.supportsVideo,
+      supportsThinking: options.supportsThinking ?? existing.supportsThinking,
+      supportsTemperature: options.supportsTemperature ?? existing.supportsTemperature,
     };
 
     this.store.upsertModel(providerId, updated);
