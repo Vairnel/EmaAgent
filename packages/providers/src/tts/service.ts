@@ -20,14 +20,14 @@ import {
 import { BUILTIN_TTS_PROVIDERS } from './providers/index.js';
 import { TTSProviderStore, ttsVoiceKey } from './store.js';
 import type {
-  CreateTTSModel,
+  CreateTTSModelOptions,
   DeleteTTSVoiceOptions,
   PrepareTTSVoiceOptions,
   TTSCloudVoice,
   TTSModel,
   TTSProvider,
-  UpdateTTSModel,
-  UpdateTTSProvider,
+  UpdateTTSModelOptions,
+  UpdateTTSProviderOptions,
 } from './types.js';
 
 const VALIDATE_TIMEOUT_MS = 30_000;
@@ -155,7 +155,7 @@ export class TTSProviderService {
    * Rotating an API key within the same account keeps existing cloud voices valid; if an account or
    * region change causes tts/voice_not_found, auto voices re-upload once while manual voices report the error.
    */
-  update(providerId: string, data: UpdateTTSProvider): TTSProvider {
+  update(providerId: string, data: UpdateTTSProviderOptions): TTSProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
@@ -190,7 +190,7 @@ export class TTSProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateTTSModel): TTSModel {
+  createModel(providerId: string, data: CreateTTSModelOptions): TTSModel {
     const record = this.requireRecord(providerId);
     const modelId = requireNonEmptyField(data.id, 'Model id');
     if (record.models.has(modelId)) {
@@ -214,7 +214,7 @@ export class TTSProviderService {
     return model;
   }
 
-  updateModel(providerId: string, modelId: string, data: UpdateTTSModel): TTSModel {
+  updateModel(providerId: string, modelId: string, data: UpdateTTSModelOptions): TTSModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 

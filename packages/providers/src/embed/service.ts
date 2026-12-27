@@ -23,13 +23,13 @@ import {
 } from './providers/index.js';
 import { EmbedProviderStore } from './store.js';
 import type {
-  CreateEmbedModel,
-  CreateEmbedProvider,
+  CreateEmbedModelOptions,
+  CreateEmbedProviderOptions,
   EmbedModel,
   EmbedProvider,
   EmbedValidationResult,
-  UpdateEmbedModel,
-  UpdateEmbedProvider,
+  UpdateEmbedModelOptions,
+  UpdateEmbedProviderOptions,
 } from './types.js';
 
 const VALIDATE_TIMEOUT_MS = 10_000;
@@ -91,7 +91,7 @@ export class EmbedProviderService {
     return this.requireRecord(providerId).provider;
   }
 
-  create(data: CreateEmbedProvider): EmbedProvider {
+  create(data: CreateEmbedProviderOptions): EmbedProvider {
     assertValidProviderId(data.id);
     if (this.providers.has(data.id) || isBuiltinEmbedProvider(data.id)) {
       throw new ProviderError('provider/already_exists', `Embedding provider "${data.id}" already exists`);
@@ -120,7 +120,7 @@ export class EmbedProviderService {
     return provider;
   }
 
-  update(providerId: string, data: UpdateEmbedProvider): EmbedProvider {
+  update(providerId: string, data: UpdateEmbedProviderOptions): EmbedProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
@@ -174,7 +174,7 @@ export class EmbedProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateEmbedModel): EmbedModel {
+  createModel(providerId: string, data: CreateEmbedModelOptions): EmbedModel {
     const record = this.requireRecord(providerId);
     const modelId = data.id.trim();
     if (!modelId) {
@@ -204,7 +204,7 @@ export class EmbedProviderService {
     return model;
   }
 
-  updateModel(providerId: string, modelId: string, data: UpdateEmbedModel): EmbedModel {
+  updateModel(providerId: string, modelId: string, data: UpdateEmbedModelOptions): EmbedModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 

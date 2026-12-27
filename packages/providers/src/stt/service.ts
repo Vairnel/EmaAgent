@@ -18,12 +18,12 @@ import {
 } from './providers/index.js';
 import { STTProviderStore } from './store.js';
 import type {
-  CreateSTTModel,
-  CreateSTTProvider,
+  CreateSTTModelOptions,
+  CreateSTTProviderOptions,
   STTModel,
   STTProvider,
-  UpdateSTTModel,
-  UpdateSTTProvider,
+  UpdateSTTModelOptions,
+  UpdateSTTProviderOptions,
 } from './types.js';
 
 const VALIDATE_TIMEOUT_MS = 10_000;
@@ -109,7 +109,7 @@ export class STTProviderService {
     return this.requireRecord(providerId).provider;
   }
 
-  create(data: CreateSTTProvider): STTProvider {
+  create(data: CreateSTTProviderOptions): STTProvider {
     assertValidProviderId(data.id);
     if (this.providers.has(data.id) || isBuiltinSTTProvider(data.id)) {
       throw new ProviderError('provider/already_exists', `STT provider "${data.id}" already exists`);
@@ -136,7 +136,7 @@ export class STTProviderService {
     return provider;
   }
 
-  update(providerId: string, data: UpdateSTTProvider): STTProvider {
+  update(providerId: string, data: UpdateSTTProviderOptions): STTProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
@@ -178,7 +178,7 @@ export class STTProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateSTTModel): STTModel {
+  createModel(providerId: string, data: CreateSTTModelOptions): STTModel {
     const record = this.requireRecord(providerId);
     const modelId = data.id.trim();
     if (!modelId) {
@@ -205,7 +205,7 @@ export class STTProviderService {
     return model;
   }
 
-  updateModel(providerId: string, modelId: string, data: UpdateSTTModel): STTModel {
+  updateModel(providerId: string, modelId: string, data: UpdateSTTModelOptions): STTModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 

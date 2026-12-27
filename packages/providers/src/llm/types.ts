@@ -38,7 +38,7 @@ export interface LLMProvider extends BaseProvider<LLMModel> {
 }
 
 /** Fields required to create a new custom LLM provider. */
-export interface CreateLLMProvider {
+export interface CreateLLMProviderOptions {
   readonly id: string;
   readonly name: string;
   readonly icon?: string;
@@ -54,7 +54,7 @@ export interface CreateLLMProvider {
  * Pass null on optional fields (icon, devId, headers, extraBody) to clear them; undefined leaves them unchanged.
  * To change protocol.type, call switchProtocol() instead of update().
  */
-export interface UpdateLLMProvider {
+export interface UpdateLLMProviderOptions {
   readonly name?: string;
   readonly icon?: string | null;
   readonly devId?: string | null;
@@ -65,7 +65,7 @@ export interface UpdateLLMProvider {
 }
 
 /** Fields required to manually create a model under an LLM provider. */
-export interface CreateLLMModel {
+export interface CreateLLMModelOptions {
   readonly id: string;
   readonly name?: string;
   /** Defaults to true when omitted. */
@@ -84,7 +84,7 @@ export interface CreateLLMModel {
  * Partial update for an existing manual or remote model.
  * Saving an edit marks the model as 'manual' in SQLite so future remote refreshes never overwrite user changes.
  */
-export interface UpdateLLMModel {
+export interface UpdateLLMModelOptions {
   readonly name?: string | null;
   readonly enabled?: boolean;
   readonly contextWindow?: number;

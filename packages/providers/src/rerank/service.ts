@@ -18,12 +18,12 @@ import {
 } from './providers/index.js';
 import { RerankProviderStore } from './store.js';
 import type {
-  CreateRerankModel,
-  CreateRerankProvider,
+  CreateRerankModelOptions,
+  CreateRerankProviderOptions,
   RerankModel,
   RerankProvider,
-  UpdateRerankModel,
-  UpdateRerankProvider,
+  UpdateRerankModelOptions,
+  UpdateRerankProviderOptions,
 } from './types.js';
 
 const VALIDATE_TIMEOUT_MS = 10_000;
@@ -80,7 +80,7 @@ export class RerankProviderService {
     return this.requireRecord(providerId).provider;
   }
 
-  create(data: CreateRerankProvider): RerankProvider {
+  create(data: CreateRerankProviderOptions): RerankProvider {
     assertValidProviderId(data.id);
     if (this.providers.has(data.id) || isBuiltinRerankProvider(data.id)) {
       throw new ProviderError('provider/already_exists', `Rerank provider "${data.id}" already exists`);
@@ -107,7 +107,7 @@ export class RerankProviderService {
     return provider;
   }
 
-  update(providerId: string, data: UpdateRerankProvider): RerankProvider {
+  update(providerId: string, data: UpdateRerankProviderOptions): RerankProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
@@ -149,7 +149,7 @@ export class RerankProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateRerankModel): RerankModel {
+  createModel(providerId: string, data: CreateRerankModelOptions): RerankModel {
     const record = this.requireRecord(providerId);
     const modelId = data.id.trim();
     if (!modelId) {
@@ -176,7 +176,7 @@ export class RerankProviderService {
     return model;
   }
 
-  updateModel(providerId: string, modelId: string, data: UpdateRerankModel): RerankModel {
+  updateModel(providerId: string, modelId: string, data: UpdateRerankModelOptions): RerankModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 

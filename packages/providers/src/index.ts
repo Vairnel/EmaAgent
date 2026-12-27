@@ -8,12 +8,12 @@ export { ProviderError } from './errors.js';
 export type { ProviderErrorCode } from './errors.js';
 
 export type {
-  CreateLLMModel,
-  CreateLLMProvider,
+  CreateLLMModelOptions,
+  CreateLLMProviderOptions,
   LLMModel,
   LLMProvider,
-  UpdateLLMModel,
-  UpdateLLMProvider,
+  UpdateLLMModelOptions,
+  UpdateLLMProviderOptions,
 } from './llm/types.js';
 export {
   BUILTIN_LLM_PROVIDERS,
@@ -33,13 +33,13 @@ export type { DevModel, DevModelsCache } from './llm/models-dev.js';
 export { LLMProviderService } from './llm/service.js';
 
 export type {
-  CreateEmbedModel,
-  CreateEmbedProvider,
+  CreateEmbedModelOptions,
+  CreateEmbedProviderOptions,
   EmbedModel,
   EmbedProvider,
   EmbedValidationResult,
-  UpdateEmbedModel,
-  UpdateEmbedProvider,
+  UpdateEmbedModelOptions,
+  UpdateEmbedProviderOptions,
 } from './embed/types.js';
 export {
   BUILTIN_EMBED_PROVIDERS,
@@ -50,12 +50,12 @@ export {
 export { EmbedProviderService } from './embed/service.js';
 
 export type {
-  CreateRerankModel,
-  CreateRerankProvider,
+  CreateRerankModelOptions,
+  CreateRerankProviderOptions,
   RerankModel,
   RerankProvider,
-  UpdateRerankModel,
-  UpdateRerankProvider,
+  UpdateRerankModelOptions,
+  UpdateRerankProviderOptions,
 } from './rerank/types.js';
 export {
   BUILTIN_RERANK_PROVIDERS,
@@ -66,12 +66,12 @@ export {
 export { RerankProviderService } from './rerank/service.js';
 
 export type {
-  CreateSTTModel,
-  CreateSTTProvider,
+  CreateSTTModelOptions,
+  CreateSTTProviderOptions,
   STTModel,
   STTProvider,
-  UpdateSTTModel,
-  UpdateSTTProvider,
+  UpdateSTTModelOptions,
+  UpdateSTTProviderOptions,
 } from './stt/types.js';
 export {
   BUILTIN_STT_PROVIDERS,
@@ -82,14 +82,14 @@ export {
 export { STTProviderService } from './stt/service.js';
 
 export type {
-  CreateTTSModel,
+  CreateTTSModelOptions,
   DeleteTTSVoiceOptions,
   PrepareTTSVoiceOptions,
   TTSCloudVoice,
   TTSModel,
   TTSProvider,
-  UpdateTTSModel,
-  UpdateTTSProvider,
+  UpdateTTSModelOptions,
+  UpdateTTSProviderOptions,
 } from './tts/types.js';
 export {
   BUILTIN_TTS_PROVIDERS,

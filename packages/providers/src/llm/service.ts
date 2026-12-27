@@ -39,12 +39,12 @@ import {
 } from './remote.js';
 import { LLMProviderStore } from './store.js';
 import type {
-  CreateLLMModel,
-  CreateLLMProvider,
+  CreateLLMModelOptions,
+  CreateLLMProviderOptions,
   LLMModel,
   LLMProvider,
-  UpdateLLMModel,
-  UpdateLLMProvider,
+  UpdateLLMModelOptions,
+  UpdateLLMProviderOptions,
 } from './types.js';
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
@@ -166,7 +166,7 @@ export class LLMProviderService {
     return this.requireRecord(providerId).provider;
   }
 
-  create(data: CreateLLMProvider): LLMProvider {
+  create(data: CreateLLMProviderOptions): LLMProvider {
     assertValidProviderId(data.id);
     if (this.providers.has(data.id) || isBuiltinLLMProvider(data.id)) {
       throw new ProviderError('provider/already_exists', `LLM provider "${data.id}" already exists`);
@@ -198,7 +198,7 @@ export class LLMProviderService {
     return provider;
   }
 
-  update(providerId: string, data: UpdateLLMProvider): LLMProvider {
+  update(providerId: string, data: UpdateLLMProviderOptions): LLMProvider {
     const record = this.requireRecord(providerId);
     const current = record.provider;
 
@@ -278,7 +278,7 @@ export class LLMProviderService {
     return this.requireRecord(providerId).provider.models;
   }
 
-  createModel(providerId: string, data: CreateLLMModel): LLMModel {
+  createModel(providerId: string, data: CreateLLMModelOptions): LLMModel {
     const record = this.requireRecord(providerId);
     const modelId = data.id.trim();
     if (!modelId) {
@@ -323,7 +323,7 @@ export class LLMProviderService {
    * Edits a manual or discovered remote model and persists it as source: 'manual' in SQLite
    * so future remote model refreshes never overwrite user changes.
    */
-  updateModel(providerId: string, modelId: string, data: UpdateLLMModel): LLMModel {
+  updateModel(providerId: string, modelId: string, data: UpdateLLMModelOptions): LLMModel {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 

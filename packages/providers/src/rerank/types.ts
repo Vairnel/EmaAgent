@@ -14,7 +14,7 @@ export interface RerankProvider extends BaseProvider<RerankModel> {
 }
 
 /** Fields required to create a new custom rerank provider. */
-export interface CreateRerankProvider {
+export interface CreateRerankProviderOptions {
   readonly id: string;
   readonly name: string;
   readonly icon?: string;
@@ -25,7 +25,7 @@ export interface CreateRerankProvider {
 }
 
 /** Partial update for an existing rerank provider. Null clears optional fields; undefined leaves them unchanged. */
-export interface UpdateRerankProvider {
+export interface UpdateRerankProviderOptions {
   readonly name?: string;
   readonly icon?: string | null;
   readonly auth?: ProviderAuth;
@@ -35,7 +35,7 @@ export interface UpdateRerankProvider {
 }
 
 /** Fields required to manually add a rerank model under a provider. */
-export interface CreateRerankModel {
+export interface CreateRerankModelOptions {
   readonly id: string;
   readonly name?: string;
   /** Defaults to true when omitted. */
@@ -43,7 +43,7 @@ export interface CreateRerankModel {
 }
 
 /** Partial update for an existing rerank model. */
-export interface UpdateRerankModel {
+export interface UpdateRerankModelOptions {
   readonly name?: string | null;
   readonly enabled?: boolean;
 }

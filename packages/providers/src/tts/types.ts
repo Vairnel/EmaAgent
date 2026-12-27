@@ -37,7 +37,7 @@ export interface TTSProvider extends BaseProvider<TTSModel> {
 }
 
 /** Partial update for an existing built-in TTS provider. Null clears optional fields; undefined leaves them unchanged. */
-export interface UpdateTTSProvider {
+export interface UpdateTTSProviderOptions {
   readonly name?: string;
   readonly icon?: string | null;
   readonly auth?: ProviderAuth;
@@ -47,7 +47,7 @@ export interface UpdateTTSProvider {
 }
 
 /** Fields required to manually add a TTS model under a provider. */
-export interface CreateTTSModel {
+export interface CreateTTSModelOptions {
   readonly id: string;
   readonly name?: string;
   /** Defaults to true when omitted. */
@@ -55,7 +55,7 @@ export interface CreateTTSModel {
 }
 
 /** Partial update for an existing TTS model. */
-export interface UpdateTTSModel {
+export interface UpdateTTSModelOptions {
   readonly name?: string | null;
   readonly enabled?: boolean;
 }

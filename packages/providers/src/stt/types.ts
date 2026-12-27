@@ -14,7 +14,7 @@ export interface STTProvider extends BaseProvider<STTModel> {
 }
 
 /** Fields required to create a new custom STT provider. */
-export interface CreateSTTProvider {
+export interface CreateSTTProviderOptions {
   readonly id: string;
   readonly name: string;
   readonly icon?: string;
@@ -25,7 +25,7 @@ export interface CreateSTTProvider {
 }
 
 /** Partial update for an existing STT provider. Null clears optional fields; undefined leaves them unchanged. */
-export interface UpdateSTTProvider {
+export interface UpdateSTTProviderOptions {
   readonly name?: string;
   readonly icon?: string | null;
   readonly auth?: ProviderAuth;
@@ -35,7 +35,7 @@ export interface UpdateSTTProvider {
 }
 
 /** Fields required to manually add an STT model under a provider. */
-export interface CreateSTTModel {
+export interface CreateSTTModelOptions {
   readonly id: string;
   readonly name?: string;
   /** Defaults to true when omitted. */
@@ -43,7 +43,7 @@ export interface CreateSTTModel {
 }
 
 /** Partial update for an existing STT model. */
-export interface UpdateSTTModel {
+export interface UpdateSTTModelOptions {
   readonly name?: string | null;
   readonly enabled?: boolean;
 }

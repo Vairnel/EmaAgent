@@ -23,7 +23,7 @@ export interface EmbedProvider extends BaseProvider<EmbedModel> {
 }
 
 /** Fields required to create a new custom embedding provider. */
-export interface CreateEmbedProvider {
+export interface CreateEmbedProviderOptions {
   readonly id: string;
   readonly name: string;
   readonly icon?: string;
@@ -34,7 +34,7 @@ export interface CreateEmbedProvider {
 }
 
 /** Partial update for an existing embedding provider. Null clears optional fields; undefined leaves them unchanged. */
-export interface UpdateEmbedProvider {
+export interface UpdateEmbedProviderOptions {
   readonly name?: string;
   readonly icon?: string | null;
   readonly auth?: ProviderAuth;
@@ -44,7 +44,7 @@ export interface UpdateEmbedProvider {
 }
 
 /** Fields required to manually add an embedding model under a provider. */
-export interface CreateEmbedModel {
+export interface CreateEmbedModelOptions {
   readonly id: string;
   readonly name?: string;
   /** Defaults to true when omitted. */
@@ -53,7 +53,7 @@ export interface CreateEmbedModel {
 }
 
 /** Partial update for an existing embedding model. */
-export interface UpdateEmbedModel {
+export interface UpdateEmbedModelOptions {
   readonly name?: string | null;
   readonly enabled?: boolean;
   readonly dim?: number;
