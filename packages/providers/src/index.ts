@@ -80,3 +80,17 @@ export {
   resolveSTTProviderTemplate,
 } from './stt/providers/index.js';
 export { STTProviderService } from './stt/service.js';
+
+export type {
+  CreateTTSModel,
+  TTSModel,
+  TTSProvider,
+  UpdateTTSModel,
+  UpdateTTSProvider,
+} from './tts/types.js';
+export {
+  BUILTIN_TTS_PROVIDERS,
+  findBuiltinTTSProvider,
+  isBuiltinTTSProvider,
+} from './tts/providers/index.js';
+export { TTSProviderService } from './tts/service.js';

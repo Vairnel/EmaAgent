@@ -61,6 +61,8 @@ db.close();
 | `profile` | `rerank_models` | `RerankModelsRepo` | `(provider_id, id)` | Manually configured rerank models |
 | `profile` | `stt_providers` | `STTProvidersRepo` | `provider_id` | Single row per saved STT provider (single OpenAI-compatible `POST /audio/transcriptions` protocol, no `protocol` column) |
 | `profile` | `stt_models` | `STTModelsRepo` | `(provider_id, id)` | Manually configured STT models |
+| `profile` | `tts_providers` | `TTSProvidersRepo` | `provider_id`; `protocol IN ('siliconflow', 'dashscope', 'gpt-sovits')` | Single row per saved built-in TTS provider override (untouched built-ins stay in code defaults) |
+| `profile` | `tts_models` | `TTSModelsRepo` | `(provider_id, id)` | Manually configured TTS models |
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | Stores OAuth access/refresh tokens separately from provider protocol rows |
 
 ## Core Contracts

@@ -1,16 +1,8 @@
 ﻿{
-    "extends":  "../../tsconfig.base.json",
-    "compilerOptions":  {
-                            "rootDir":  "src",
-                            "outDir":  "dist"
-                        },
-    "include":  [
-                    "src/*.ts",
-                    "src/protocols"
-                ],
-    "exclude":  [
-                    "scripts",
-                    "dist",
-                    "node_modules"
-                ]
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/**/*.ts"]
 }

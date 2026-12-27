@@ -14,6 +14,8 @@ export {
   rerankProvidersTable,
   sttModelsTable,
   sttProvidersTable,
+  ttsModelsTable,
+  ttsProvidersTable,
 } from './schemas/index.js';
 export type {
   EmbedProviderAuthTypeColumn,
@@ -30,8 +32,12 @@ export type {
   NewRerankProviderRow,
   NewSTTModelRow,
   NewSTTProviderRow,
+  NewTTSModelRow,
+  NewTTSProviderRow,
   RerankProviderAuthTypeColumn,
   STTProviderAuthTypeColumn,
+  TTSProviderAuthTypeColumn,
+  TTSProviderProtocolColumn,
 } from './schemas/index.js';
 
 export {
@@ -44,6 +50,8 @@ export {
   RerankProvidersRepo,
   STTModelsRepo,
   STTProvidersRepo,
+  TTSModelsRepo,
+  TTSProvidersRepo,
 } from './repos/index.js';
 export type {
   EmbedModelRow,
@@ -57,4 +65,6 @@ export type {
   RerankProviderRow,
   STTModelRow,
   STTProviderRow,
+  TTSModelRow,
+  TTSProviderRow,
 } from './repos/index.js';

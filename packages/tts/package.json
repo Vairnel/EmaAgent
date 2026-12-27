@@ -2,6 +2,9 @@
   "name": "@ema-agent/tts",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -22,7 +25,6 @@
     "clean": "rimraf dist"
   },
   "dependencies": {
-    "@ema-agent/providers": "workspace:*",
     "ws": "^8.18.0"
   },
   "devDependencies": {

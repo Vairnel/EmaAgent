@@ -1,6 +1,6 @@
 import type { Readable } from 'node:stream';
 import { TTSError } from '../errors.js';
-import type { PcmAudioFormat, TTSStreamEvent } from '../types.js';
+import type { PCMAudioFormat, TTSEvent } from '../types.js';
 import { pcmEvents, PCM_SAMPLE_BYTES } from './pcm.js';
 
 const RIFF_HEADER_BYTES = 12;
@@ -12,15 +12,14 @@ const WAV_HEADER_BYTES = RIFF_HEADER_BYTES + CHUNK_HEADER_BYTES * 2 + PCM_FORMAT
 const RIFF_SIZE_FIELD_BYTES = 8;
 const UNKNOWN_WAV_BYTE_SIZE = 0xffffffff;
 
-/** 读取 GPT-SoVITS 的 PCM16LE WAV, 保留文件头中的采样率和声道数. */
-export async function* gptSoVitsWavEvents(
+/** Parses a streaming PCM16LE RIFF WAV response and yields aligned PCM events. */
+export async function* wavEvents(
   input: Readable,
-  startedAt: number,
   signal?: AbortSignal,
-): AsyncGenerator<TTSStreamEvent> {
+): AsyncGenerator<TTSEvent> {
   const reader = new WavReader(input);
   const abort = (): void => {
-    input.destroy(new TTSError('tts/aborted', 'TTS WAV request was aborted', signal?.reason));
+    input.destroy(new TTSError('tts/aborted', 'TTS WAV request was aborted', undefined, { cause: signal?.reason }));
   };
 
   try {
@@ -31,45 +30,45 @@ export async function* gptSoVitsWavEvents(
       throw new TTSError('tts/invalid_response', 'TTS response is not a RIFF WAV');
     }
 
-    let format: PcmAudioFormat | undefined;
+    let format: PCMAudioFormat | undefined;
     while (true) {
       const chunkHeader = await reader.read(CHUNK_HEADER_BYTES);
       const chunkId = chunkHeader.toString('ascii', 0, 4);
       const chunkLength = chunkHeader.readUInt32LE(4);
       if (chunkId === 'fmt ') {
         if (chunkLength < PCM_FORMAT_BYTES) {
-          throw new TTSError('tts/invalid_response', 'TTS WAV has an incomplete PCM format');
+          throw new TTSError('tts/invalid_response', 'TTS WAV has an incomplete PCM format chunk');
         }
-        format = readPcmFormat(await reader.read(PCM_FORMAT_BYTES));
-        await reader.skip(chunkLength - PCM_FORMAT_BYTES + chunkLength % 2);
+        format = readPCMFormat(await reader.read(PCM_FORMAT_BYTES));
+        await reader.skip(chunkLength - PCM_FORMAT_BYTES + (chunkLength % 2));
       } else if (chunkId === 'data') {
         if (!format) {
-          throw new TTSError('tts/invalid_response', 'TTS WAV audio precedes its format');
+          throw new TTSError('tts/invalid_response', 'TTS WAV audio data precedes its fmt chunk');
         }
-        yield* pcmEvents(readAudioChunks(reader, chunkLength), format, startedAt);
+        yield* pcmEvents(readAudioChunks(reader, chunkLength), format);
         return;
       } else {
-        // LIST 等非音频块可能夹在格式和样本之间, 连同奇数长度的填充字节一起跳过.
-        await reader.skip(chunkLength + chunkLength % 2);
+        // Skip non-audio chunks (such as LIST) including RIFF even-byte padding.
+        await reader.skip(chunkLength + (chunkLength % 2));
       }
     }
   } catch (error) {
     if (signal?.aborted) {
-      throw new TTSError('tts/aborted', 'TTS WAV request was aborted', error);
+      throw new TTSError('tts/aborted', 'TTS WAV request was aborted', undefined, { cause: error });
     }
     throw error;
   } finally {
     signal?.removeEventListener('abort', abort);
-    // 成功, 失败和调用方提前停止迭代都会结束输入, 不再继续下载这次合成结果.
+    // Destroy the stream on completion, error, or early caller break so downloads stop immediately.
     input.destroy();
     await reader.close();
   }
 }
 
-/** 给已完成且由调用方限制大小的 PCM 写 WAV 头, 不转换或重新采样. */
-export function packPcmWav(chunks: readonly Uint8Array[], format: PcmAudioFormat): Uint8Array {
+/** Wraps collected PCM16LE chunks in a complete RIFF WAV header without resampling. */
+export function packPCMWav(chunks: readonly Uint8Array[], format: PCMAudioFormat): Uint8Array {
   const dataBytes = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
-  const header = createPcmWavHeader(format, dataBytes);
+  const header = createPCMWavHeader(format, dataBytes);
   const wav = Buffer.alloc(header.byteLength + dataBytes);
   wav.set(header);
   let offset = WAV_HEADER_BYTES;
@@ -80,8 +79,8 @@ export function packPcmWav(chunks: readonly Uint8Array[], format: PcmAudioFormat
   return wav;
 }
 
-/** pcmByteSize 为 null 时写未知长度, 供持续追加 PCM 的音频响应使用. */
-export function createPcmWavHeader(format: PcmAudioFormat, pcmByteSize: number | null): Uint8Array {
+/** Creates a 44-byte PCM16LE WAV header; pass null pcmByteSize for streaming responses with unknown total length. */
+export function createPCMWavHeader(format: PCMAudioFormat, pcmByteSize: number | null): Uint8Array {
   const frameBytes = format.channelCount * PCM_SAMPLE_BYTES;
   const header = Buffer.alloc(WAV_HEADER_BYTES);
   header.write('RIFF', 0);
@@ -103,7 +102,7 @@ export function createPcmWavHeader(format: PcmAudioFormat, pcmByteSize: number |
   return header;
 }
 
-function readPcmFormat(bytes: Buffer): PcmAudioFormat {
+function readPCMFormat(bytes: Buffer): PCMAudioFormat {
   const formatCode = bytes.readUInt16LE(0);
   const channelCount = bytes.readUInt16LE(2);
   const sampleRate = bytes.readUInt32LE(4);
@@ -113,32 +112,33 @@ function readPcmFormat(bytes: Buffer): PcmAudioFormat {
   if (formatCode !== PCM_FORMAT_CODE || bitsPerSample !== PCM_BITS_PER_SAMPLE) {
     throw new TTSError('tts/invalid_response', 'TTS WAV must contain signed PCM16LE samples');
   }
-  if ((channelCount !== 1 && channelCount !== 2) || sampleRate === 0
-    || frameBytes !== channelCount * PCM_SAMPLE_BYTES || byteRate !== sampleRate * frameBytes) {
+  if (
+    (channelCount !== 1 && channelCount !== 2)
+    || sampleRate === 0
+    || frameBytes !== channelCount * PCM_SAMPLE_BYTES
+    || byteRate !== sampleRate * frameBytes
+  ) {
     throw new TTSError('tts/invalid_response', 'TTS WAV has an invalid PCM format');
   }
   return { sampleRate, channelCount };
 }
 
 async function* readAudioChunks(reader: WavReader, dataBytes: number): AsyncGenerator<Uint8Array> {
-  // GPT-SoVITS 流式响应的 data 长度为 0, 此时剩余响应直到 EOF 都是 PCM.
-  // 有明确长度时只读 data 内容, 不把其后的 WAV 元数据当成声音样本.
+  // Streaming WAV servers (such as GPT-SoVITS) declare data length 0 and stream PCM until EOF.
+  // When data length is non-zero, stop strictly at that boundary so trailing metadata is not played as audio.
   const untilEnd = dataBytes === 0;
   let remaining = untilEnd ? Infinity : dataBytes;
   while (remaining > 0) {
     const bytes = await reader.take(remaining);
     if (!bytes) {
-      if (untilEnd) {
-        return;
-      }
-      throw new TTSError('tts/invalid_response', 'TTS WAV audio ended before its declared length');
+      if (untilEnd) return;
+      throw new TTSError('tts/invalid_response', 'TTS WAV audio ended before its declared data length');
     }
     remaining -= bytes.byteLength;
     yield bytes;
   }
 }
 
-/** 只保存当前网络块; 小段文件头允许跨块读取, 跳过元数据不创建同等大小的缓冲. */
 class WavReader {
   private readonly iterator: AsyncIterator<Uint8Array>;
   private unread: Uint8Array = new Uint8Array(0);
@@ -175,9 +175,7 @@ class WavReader {
   async take(maxBytes: number): Promise<Uint8Array | undefined> {
     while (this.unread.byteLength === 0) {
       const next = await this.iterator.next();
-      if (next.done) {
-        return undefined;
-      }
+      if (next.done) return undefined;
       this.unread = next.value;
     }
     const bytes = this.unread.subarray(0, maxBytes);
@@ -186,7 +184,7 @@ class WavReader {
   }
 
   async close(): Promise<void> {
-    // 输入销毁后还要结束它的迭代器, 让 Node 移除迭代期间注册的流监听器.
+    // End the async iterator after destroying input so Node removes stream listeners promptly.
     await this.iterator.return?.();
   }
 }

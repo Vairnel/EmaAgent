@@ -1,36 +1,44 @@
-import type { TTSProtocol } from '@ema-agent/providers';
+import type { TTSUsageDetail } from './usage.js';
 
-export type { TTSProtocol } from '@ema-agent/providers';
+/** Explicitly supported TTS transport protocols with reference-audio voice cloning support. */
+export type TTSProtocol = 'siliconflow' | 'dashscope' | 'gpt-sovits';
 
-export interface TTSConnection {
+/** Static target and protocol settings fixed when creating a TTS handle. */
+export interface TTSConfig {
+  readonly providerId: string;
+  readonly modelId: string;
   readonly protocol: TTSProtocol;
-  /** 本地 GPT-SoVITS 可以不需要凭据. */
+  readonly baseUrl: string;
+  /** API key or bearer token. Local GPT-SoVITS may omit it. */
   readonly apiKey?: string;
-  readonly baseUrl?: string;
+  /** Custom HTTP headers forwarded to both HTTP requests and DashScope WebSocket handshakes. */
+  readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * Optional protocol synthesis overrides merged onto the outgoing request body or WS parameters.
+   * Locked wire format fields (response_format/format/media_type) remain protected so PCM/WAV parsing stays intact.
+   */
+  readonly extraBody?: Readonly<Record<string, unknown>>;
 }
 
-/** 音频块固定为交错的 signed PCM16LE, 不携带容器文件头. */
-export interface PcmAudioFormat {
-  /** 每秒每声道的采样数, 单位 Hz. 描述实际输出, 不要求所有协议使用相同数值. */
+/** Interleaved signed PCM16LE audio stream format without any container header. */
+export interface PCMAudioFormat {
+  /** Samples per second per channel in Hz (8,000 to 192,000). */
   readonly sampleRate: number;
-  /** 只接受 1 或 2. 双声道每帧依次保存左, 右各一个采样. */
-  readonly channelCount: number;
+  /** 1 for mono, 2 for interleaved stereo (left then right per frame). */
+  readonly channelCount: 1 | 2;
 }
 
-/** 当前角色选用的参考音频及对应文本, 用于本地合成或云端音色注册. */
+/** Local reference audio sample and transcript used by local synthesis or cloud voice enrollment. */
 export interface TTSVoiceReference {
   readonly kind: 'reference';
-  /** 角色资源的完整文件名, 与更新时间共同标识当前参考音频版本. */
-  readonly resourceName: string;
-  readonly resourceUpdatedAt: number;
-  /** 云端注册名称, 由拥有角色语义的装配层生成, 不从文件路径反推. */
-  readonly registrationName: string;
   readonly audioPath: string;
   readonly promptText: string;
   readonly promptLanguage: string;
+  /** Optional cloud registration slug (for example SiliconFlow customName); defaults to a random UUID. */
+  readonly registrationName?: string;
 }
 
-/** 云端注册返回的声音 ID, 合成时必须使用对应供应商和目标模型. */
+/** Cloud-registered voice identifier bound to a specific provider and target model. */
 export interface TTSProviderVoice {
   readonly kind: 'provider';
   readonly id: string;
@@ -38,48 +46,37 @@ export interface TTSProviderVoice {
 
 export type TTSVoice = TTSVoiceReference | TTSProviderVoice;
 
-/** 单次文本转语音请求. 参考音频注册由 TTSVoiceRegistrar 单独完成. */
+/** Single text-to-speech synthesis request. Cloud voice enrollment is performed via TTS.prepareVoice(). */
 export interface TTSRequest {
   readonly text: string;
   readonly voice: TTSVoice;
   readonly speed?: number;
   readonly signal?: AbortSignal;
+  /**
+   * Called once in finally after synthesis completes, fails, or is cancelled.
+   * Errors thrown inside this callback are caught so accounting failures never break audio delivery.
+   */
+  readonly onUsage?: (detail: TTSUsageDetail) => void;
 }
 
 /**
- * 执行一次协议合成, 返回 PCM 格式, 音频块和最终的 done.
- * createTTSCall 固定连接与模型; voice 由 TTSVoiceRegistrar 提供, 随请求传入.
+ * Events yielded by TTS.speak().
+ * Normal completion of the async iterable signals end of audio; totals and latency are reported to onUsage.
  */
-export type CallTTS = (request: TTSRequest) => AsyncIterable<TTSStreamEvent>;
-
-/**
- * 本地协议直接返回参考音频, 云端协议上传注册并返回声音标识.
- * createTTSVoiceRegistrar 固定连接与目标模型, 不执行文本合成.
- */
-export type TTSVoiceRegistrar = (
-  reference: TTSVoiceReference,
-  signal?: AbortSignal,
-) => Promise<TTSVoice>;
-
-export type TTSStreamEvent =
-  | ({ readonly type: 'audio_started' } & PcmAudioFormat)
+export type TTSEvent =
+  | ({ readonly type: 'audio_started' } & PCMAudioFormat)
   | {
       readonly type: 'audio_chunk';
       readonly bytes: Uint8Array<ArrayBufferLike>;
-    }
-  | {
-      readonly type: 'done';
-      /** 已交付的 PCM 字节数, 不包括 WAV 等容器文件头. */
-      readonly totalBytes: number;
-      /** 从合成请求开始到首个 PCM 字节的毫秒数, 包括供应商响应和读取格式的等待. */
-      readonly firstByteMs: number;
     };
 
-/** 两个创建入口使用的内部协议实现, 模型由创建点固定. */
-export interface TTSProtocolImplementation {
-  prepareVoice(
-    reference: TTSVoiceReference,
-    signal?: AbortSignal,
-  ): Promise<TTSVoice>;
-  synthesize(request: TTSRequest): AsyncIterable<TTSStreamEvent>;
+/**
+ * Reusable stateless TTS handle bound to one provider, protocol, and model.
+ * Concurrent speak() calls are isolated and share no mutable connection state.
+ */
+export interface TTS {
+  /** Uploads a local reference clip on cloud protocols, or returns it directly on local GPT-SoVITS. */
+  prepareVoice(reference: TTSVoiceReference, signal?: AbortSignal): Promise<TTSVoice>;
+  /** Streams frame-aligned signed PCM16LE events (one audio_started followed by one or more audio_chunk events). */
+  speak(request: TTSRequest): AsyncIterable<TTSEvent>;
 }

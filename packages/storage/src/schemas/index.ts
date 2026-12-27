@@ -39,5 +39,15 @@ export type {
 export { sttModelsTable } from './profile/providers/stt-models.js';
 export type { NewSTTModelRow } from './profile/providers/stt-models.js';
 
+export { ttsProvidersTable } from './profile/providers/tts-providers.js';
+export type {
+  NewTTSProviderRow,
+  TTSProviderAuthTypeColumn,
+  TTSProviderProtocolColumn,
+} from './profile/providers/tts-providers.js';
+
+export { ttsModelsTable } from './profile/providers/tts-models.js';
+export type { NewTTSModelRow } from './profile/providers/tts-models.js';
+
 export { providerOAuthCredentialsTable } from './profile/providers/provider-oauth-credentials.js';
 export type { NewProviderOAuthCredentialRow } from './profile/providers/provider-oauth-credentials.js';

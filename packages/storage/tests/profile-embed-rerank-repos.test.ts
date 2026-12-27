@@ -7,6 +7,8 @@ import {
   RerankProvidersRepo,
   STTModelsRepo,
   STTProvidersRepo,
+  TTSModelsRepo,
+  TTSProvidersRepo,
 } from '../src/index.js';
 
 const openDatabases: Database[] = [];
@@ -205,6 +207,84 @@ describe('profile embed and rerank repositories', () => {
 
     expect(models.deleteByProvider('groq')).toBe(1);
     expect(providers.delete('groq')).toBe(1);
+    expect(providers.listAll()).toEqual([]);
+  });
+
+  it('persists TTS providers/models with protocol CHECK constraint, explicit select, and preserved createdAt', () => {
+    const db = openProfileDb();
+    const providers = new TTSProvidersRepo(db);
+    const models = new TTSModelsRepo(db);
+    const nowSpy = vi.spyOn(Date, 'now');
+
+    nowSpy.mockReturnValue(1_000);
+    providers.upsert({
+      providerId: 'dashscope',
+      protocol: 'dashscope',
+      name: 'DashScope (Alibaba Cloud)',
+      icon: 'dashscope',
+      authType: 'api_key',
+      apiKey: 'ds-1',
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      headersJson: '{"X-DashScope-WorkSpace":"ws-1"}',
+      extraBodyJson: null,
+    });
+
+    const loaded = providers.get('dashscope');
+    expect(loaded).toEqual({
+      providerId: 'dashscope',
+      protocol: 'dashscope',
+      name: 'DashScope (Alibaba Cloud)',
+      icon: 'dashscope',
+      authType: 'api_key',
+      apiKey: 'ds-1',
+      baseUrl: 'https://dashscope.aliyuncs.com',
+      headersJson: '{"X-DashScope-WorkSpace":"ws-1"}',
+      extraBodyJson: null,
+    });
+    expect(loaded).not.toHaveProperty('createdAt');
+    expect(loaded).not.toHaveProperty('updatedAt');
+
+    nowSpy.mockReturnValue(3_000);
+    providers.upsert({
+      providerId: 'dashscope',
+      protocol: 'dashscope',
+      name: 'DashScope Intl',
+      icon: 'dashscope',
+      authType: 'api_key',
+      apiKey: 'ds-2',
+      baseUrl: 'https://dashscope-intl.aliyuncs.com',
+      headersJson: null,
+      extraBodyJson: null,
+    });
+    const auditRow = db.sqlite
+      .prepare('SELECT created_at, updated_at FROM tts_providers WHERE provider_id = ?')
+      .get('dashscope') as { created_at: number; updated_at: number };
+    expect(auditRow).toEqual({ created_at: 1_000, updated_at: 3_000 });
+
+    models.upsert({
+      providerId: 'dashscope',
+      id: 'cosyvoice-v2',
+      name: 'CosyVoice v2',
+      enabled: true,
+    });
+    expect(models.setEnabled('dashscope', 'cosyvoice-v2', false)).toBe(1);
+    expect(models.get('dashscope', 'cosyvoice-v2')).toEqual({
+      providerId: 'dashscope',
+      id: 'cosyvoice-v2',
+      name: 'CosyVoice v2',
+      enabled: false,
+    });
+
+    expect(() =>
+      db.sqlite
+        .prepare(
+          'INSERT INTO tts_providers (provider_id, protocol, name, auth_type, base_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 1)',
+        )
+        .run('bad', 'unknown-proto', 'Bad', 'none', 'http://localhost'),
+    ).toThrow(/CHECK constraint failed/);
+
+    expect(models.deleteByProvider('dashscope')).toBe(1);
+    expect(providers.delete('dashscope')).toBe(1);
     expect(providers.listAll()).toEqual([]);
   });
 });

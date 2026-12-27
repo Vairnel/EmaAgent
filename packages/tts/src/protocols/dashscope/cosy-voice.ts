@@ -1,28 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
-
-import { TTSError } from '../../errors.js';
-import type { PcmAudioFormat, TTSRequest, TTSStreamEvent } from '../../types.js';
 import { pcmEvents } from '../../audio/pcm.js';
+import { TTSError, ttsErrorFromProviderMessage } from '../../errors.js';
+import type { TTSEvent, TTSRequest } from '../../types.js';
+import type { DashscopeSessionOptions } from './index.js';
 import { SocketEventQueue } from './socket-event-queue.js';
 
-const COSY_VOICE_PCM_FORMAT: PcmAudioFormat = { sampleRate: 24_000, channelCount: 1 };
-
-export async function* synthesizeCosyVoice(
-  webSocketBaseUrl: string,
-  apiKey: string,
-  modelId: string,
+export async function* speakCosyVoice(
+  options: DashscopeSessionOptions,
   request: TTSRequest,
-): AsyncGenerator<TTSStreamEvent> {
+): AsyncGenerator<TTSEvent> {
   if (request.voice.kind !== 'provider') {
-    throw new TTSError('tts/unsupported_voice', 'DashScope CosyVoice requires a prepared provider voice');
+    throw new TTSError('tts/unsupported_voice', 'DashScope CosyVoice requires a registered provider voice');
   }
 
-  const url = `${webSocketBaseUrl.replace(/\/$/, '')}/api-ws/v1/inference/`;
+  const signal = request.signal;
+  signal?.throwIfAborted();
+  const url = `${options.webSocketBaseUrl.replace(/\/+$/u, '')}/api-ws/v1/inference/`;
   const taskId = randomUUID().replace(/-/g, '');
-  request.signal?.throwIfAborted();
   const queue = new SocketEventQueue<Uint8Array>();
-  const startedAt = Date.now();
   let completed = false;
   let aborted = false;
   let socket: WebSocket;
@@ -30,12 +26,13 @@ export async function* synthesizeCosyVoice(
   try {
     socket = new WebSocket(url, {
       headers: {
-        Authorization: `bearer ${apiKey}`,
+        ...options.headers,
+        Authorization: `bearer ${options.apiKey}`,
         'X-DashScope-DataInspection': 'enable',
       },
     });
   } catch (error) {
-    throw new TTSError('tts/network', 'Unable to open DashScope CosyVoice WebSocket', error);
+    throw new TTSError('tts/network', 'Unable to open DashScope CosyVoice WebSocket', undefined, { cause: error });
   }
   socket.binaryType = 'nodebuffer';
 
@@ -44,7 +41,9 @@ export async function* synthesizeCosyVoice(
     queue.fail(new TTSError('tts/aborted', 'DashScope CosyVoice request was aborted'));
     socket.close(1000, 'aborted');
   };
-  request.signal?.addEventListener('abort', onAbort, { once: true });
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  const voiceId = request.voice.id;
 
   socket.on('open', () => {
     socket.send(JSON.stringify({
@@ -53,17 +52,19 @@ export async function* synthesizeCosyVoice(
         task_group: 'audio',
         task: 'tts',
         function: 'SpeechSynthesizer',
-        model: modelId,
+        model: options.modelId,
         parameters: {
-          text_type: 'PlainText',
-          voice: request.voice.kind === 'provider' ? request.voice.id : '',
-          format: 'pcm',
-          // 返回的裸 PCM 没有文件头, 请求采样率必须与交付的音频格式一致.
-          sample_rate: COSY_VOICE_PCM_FORMAT.sampleRate,
           volume: 50,
-          rate: request.speed ?? 1,
+          rate: 1,
           pitch: 1,
           enable_ssml: false,
+          ...options.extraBody,
+          // Keep wire format locked to raw PCM and synchronized with PCMAudioFormat.
+          text_type: 'PlainText',
+          voice: voiceId,
+          format: 'pcm',
+          sample_rate: options.format.sampleRate,
+          ...(request.speed !== undefined ? { rate: request.speed } : {}),
         },
         input: {},
       },
@@ -73,18 +74,18 @@ export async function* synthesizeCosyVoice(
   socket.on('message', (data, isBinary) => {
     if (aborted || completed) return;
     if (isBinary) {
-      const buffer = data as Buffer;
-      queue.push(buffer);
+      queue.push(data as Buffer);
       return;
     }
 
     let message: { header?: { event?: string; error_message?: string } };
     try {
-      message = JSON.parse(data.toString('utf8'));
+      message = JSON.parse(data.toString('utf8')) as typeof message;
     } catch {
       return;
     }
-    // 等供应商确认任务已创建再发送文本和结束输入, 两条消息共用同一个 taskId.
+
+    // Wait for server task-started acknowledgment before sending continue-task and finish-task with the same taskId.
     if (message.header?.event === 'task-started') {
       socket.send(JSON.stringify({
         header: { action: 'continue-task', task_id: taskId, streaming: 'duplex' },
@@ -105,16 +106,15 @@ export async function* synthesizeCosyVoice(
     if (message.header?.event === 'task-failed') {
       completed = true;
       const detail = message.header.error_message ?? 'DashScope CosyVoice task failed';
-      queue.fail(new TTSError(
-        detail.toLowerCase().includes('auth') ? 'tts/credentials' : 'tts/provider_error',
-        detail,
-      ));
+      queue.fail(ttsErrorFromProviderMessage(detail));
       socket.close(1000, 'failed');
     }
   });
 
   socket.on('error', (error) => {
-    if (!aborted && !completed) queue.fail(new TTSError('tts/network', error.message, error));
+    if (!aborted && !completed) {
+      queue.fail(new TTSError('tts/network', error.message, undefined, { cause: error }));
+    }
   });
   socket.on('close', (code) => {
     if (!aborted && !completed) {
@@ -123,9 +123,9 @@ export async function* synthesizeCosyVoice(
   });
 
   try {
-    yield* pcmEvents(queue.iterate(), COSY_VOICE_PCM_FORMAT, startedAt);
+    yield* pcmEvents(queue.iterate(), options.format);
   } finally {
-    request.signal?.removeEventListener('abort', onAbort);
+    signal?.removeEventListener('abort', onAbort);
     if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
       socket.close();
     }

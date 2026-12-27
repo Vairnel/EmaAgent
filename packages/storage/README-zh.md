@@ -61,6 +61,8 @@ db.close();
 | `profile` | `rerank_models` | `RerankModelsRepo` | `(provider_id, id)` | 手填的重排模型 |
 | `profile` | `stt_providers` | `STTProvidersRepo` | `provider_id` | 每个改过或自定义的 STT 供应商占一行 (单一 OpenAI 兼容 `POST /audio/transcriptions` 协议, 无 `protocol` 列) |
 | `profile` | `stt_models` | `STTModelsRepo` | `(provider_id, id)` | 手填的 STT 模型 |
+| `profile` | `tts_providers` | `TTSProvidersRepo` | `provider_id`; `protocol IN ('siliconflow', 'dashscope', 'gpt-sovits')` | 每个改过的内置 TTS 供应商占一行 (未改过的内置默认值不入库) |
+| `profile` | `tts_models` | `TTSModelsRepo` | `(provider_id, id)` | 手填的 TTS 模型 |
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | 单独存储每个供应商的 OAuth 访问与刷新凭证 |
 
 ## 核心约定

@@ -3,9 +3,12 @@ type QueueEntry<T> =
   | { readonly kind: 'error'; readonly error: unknown }
   | { readonly kind: 'done' };
 
+/** Async iterable queue bridging callback-based WebSocket messages to an AsyncGenerator. */
 export class SocketEventQueue<T> {
+  /** Buffered messages not yet consumed by the async generator. */
   private readonly entries: QueueEntry<T>[] = [];
-  private readonly waiters: Array<(entry: QueueEntry<T>) => void> = [];
+  /** Pending consumer resolvers waiting for the next WebSocket event. */
+  private readonly pendingReads: Array<(entry: QueueEntry<T>) => void> = [];
   private closed = false;
 
   push(value: T): void {
@@ -18,7 +21,7 @@ export class SocketEventQueue<T> {
 
   fail(error: unknown): void {
     if (this.closed) return;
-    // 失败或取消后丢弃尚未消费的音频, 下一次读取直接收到错误.
+    // Discard buffered unconsumed audio on error or cancellation so the next read immediately rejects.
     this.entries.length = 0;
     this.enqueue({ kind: 'error', error });
   }
@@ -26,7 +29,7 @@ export class SocketEventQueue<T> {
   async *iterate(): AsyncGenerator<T> {
     while (true) {
       const entry = this.entries.shift() ?? await new Promise<QueueEntry<T>>((resolve) => {
-        this.waiters.push(resolve);
+        this.pendingReads.push(resolve);
       });
       if (entry.kind === 'done') return;
       if (entry.kind === 'error') throw entry.error;
@@ -37,8 +40,8 @@ export class SocketEventQueue<T> {
   private enqueue(entry: QueueEntry<T>): void {
     if (this.closed) return;
     if (entry.kind !== 'value') this.closed = true;
-    const waiter = this.waiters.shift();
-    if (waiter) waiter(entry);
+    const resolveRead = this.pendingReads.shift();
+    if (resolveRead) resolveRead(entry);
     else this.entries.push(entry);
   }
 }
