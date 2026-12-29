@@ -67,6 +67,7 @@ db.close();
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | 单独存储每个供应商的 OAuth 访问与刷新凭证 |
 | `profile` | `model_bindings` | `ModelBindingsRepo` | `module`; `module IN ('memory-llm', 'narrative-llm', 'vision', 'narrative-embed', 'narrative-rerank', 'tts', 'stt')` | 将每个业务模块槽位绑定到 `(provider_id, model_id)`; 所属模态由 `module` 静态决定 |
 | `profile` | `settings` | `SettingsRepo` | `key` | 以原始 JSON 字符串保存用户设置覆盖值; 表中不存在的键回退到代码默认值 |
+| `profile` | `skills` | `SkillsRepo` | `dir_name`; `market_source IS NULL OR market_source IN ('skillhub', 'clawhub')` | 按可移植的目录名保存全局技能开关与可选市场安装来源; 磁盘 `SKILL.md` 拥有元信息与正文 |
 
 ## 核心约定
 

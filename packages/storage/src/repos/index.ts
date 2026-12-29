@@ -43,3 +43,6 @@ export type { ModelBindingRow } from './profile/providers/model-bindings.js';
 
 export { SettingsRepo } from './profile/settings.js';
 export type { SettingRow } from './profile/settings.js';
+
+export { SkillsRepo } from './profile/skills.js';
+export type { SkillRow } from './profile/skills.js';

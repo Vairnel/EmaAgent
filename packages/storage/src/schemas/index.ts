@@ -66,3 +66,6 @@ export type {
 
 export { settingsTable } from './profile/settings.js';
 export type { NewSettingRow } from './profile/settings.js';
+
+export { skillsTable } from './profile/skills.js';
+export type { NewSkillRow, SkillMarketSourceColumn } from './profile/skills.js';

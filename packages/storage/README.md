@@ -67,6 +67,7 @@ db.close();
 | `profile` | `provider_oauth_credentials` | `ProviderOAuthCredentialsRepo` | `provider_id` | Stores OAuth access/refresh tokens separately from provider protocol rows |
 | `profile` | `model_bindings` | `ModelBindingsRepo` | `module`; `module IN ('memory-llm', 'narrative-llm', 'vision', 'narrative-embed', 'narrative-rerank', 'tts', 'stt')` | Maps each application module slot to a `(provider_id, model_id)` pair; modality is derived statically from `module` |
 | `profile` | `settings` | `SettingsRepo` | `key` | Stores user setting overrides as raw JSON payloads; missing keys fall back to code defaults |
+| `profile` | `skills` | `SkillsRepo` | `dir_name`; `market_source IS NULL OR market_source IN ('skillhub', 'clawhub')` | Stores global skill enablement and optional market install source keyed by portable folder name; disk `SKILL.md` owns metadata and content |
 
 ## Core Contracts
 

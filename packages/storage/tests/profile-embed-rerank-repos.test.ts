@@ -7,6 +7,7 @@ import {
   RerankModelsRepo,
   RerankProvidersRepo,
   SettingsRepo,
+  SkillsRepo,
   STTModelsRepo,
   STTProvidersRepo,
   TTSModelsRepo,
@@ -407,5 +408,45 @@ describe('profile embed and rerank repositories', () => {
 
     expect(settings.delete('theme')).toBe(1);
     expect(settings.get('theme')).toBeUndefined();
+  });
+
+  it('persists profile skills keyed by dir_name with market_source CHECK constraint and explicit projection', () => {
+    const db = openProfileDb();
+    const skills = new SkillsRepo(db);
+    const nowSpy = vi.spyOn(Date, 'now');
+
+    nowSpy.mockReturnValue(1_000);
+    skills.upsert({ dirName: 'code-review', enabled: true, marketSource: 'clawhub' });
+    skills.upsert({ dirName: 'local-helper', enabled: false, marketSource: null });
+
+    const loaded = skills.get('code-review');
+    expect(loaded).toEqual({
+      dirName: 'code-review',
+      enabled: true,
+      marketSource: 'clawhub',
+    });
+    expect(loaded).not.toHaveProperty('updatedAt');
+
+    expect(skills.listAll()).toEqual([
+      { dirName: 'code-review', enabled: true, marketSource: 'clawhub' },
+      { dirName: 'local-helper', enabled: false, marketSource: null },
+    ]);
+
+    nowSpy.mockReturnValue(2_000);
+    skills.upsert({ dirName: 'code-review', enabled: false, marketSource: 'clawhub' });
+    expect(skills.get('code-review')?.enabled).toBe(false);
+    const auditRow = db.sqlite
+      .prepare('SELECT updated_at FROM skills WHERE dir_name = ?')
+      .get('code-review') as { updated_at: number };
+    expect(auditRow).toEqual({ updated_at: 2_000 });
+
+    expect(() =>
+      db.sqlite
+        .prepare('INSERT INTO skills (dir_name, enabled, market_source, updated_at) VALUES (?, 1, ?, 1)')
+        .run('bad-source', 'unknown-market'),
+    ).toThrow(/CHECK constraint failed/);
+
+    expect(skills.delete('code-review')).toBe(1);
+    expect(skills.get('code-review')).toBeUndefined();
   });
 });

@@ -1,29 +1,17 @@
-import { defineSetting } from '@ema-agent/settings/definition';
+import { defineSetting } from '@ema-agent/settings/define';
 import { z } from 'zod';
+import { PROJECT_SKILL_SOURCES, type ProjectSkillSource } from './types.js';
 
-const SOURCE_ID = /^[a-z][a-z0-9-]*$/;
-
-/** 作为工作区指令注入 Context 的候选文件,顺序也是最终拼接顺序. */
-export const WORKSPACE_INSTRUCTION_FILE_CANDIDATES = ['CLAUDE.md', 'AGENTS.md'] as const;
-
-/** project 生态来源级禁用:空数组 = 全部启用;新出现的生态来源默认启用. */
+/**
+ * Project skill ecosystem names disabled globally across all projects.
+ * Empty array means every whitelisted project skill source is enabled; changes take effect on the next Turn.
+ */
 export const disabledProjectSourcesSetting = defineSetting({
   key: 'skill.disabledProjectSources',
   apply: 'nextTurn',
-  defaultValue: { disabledSourceIds: [] },
+  defaultValue: [] as ProjectSkillSource[],
   schema: z
-    .object({
-      disabledSourceIds: z
-        .array(z.string().regex(SOURCE_ID))
-        .max(64)
-        .transform(ids => [...new Set(ids)]),
-    }),
-});
-
-/** 与 Skills 一同进入 Context 的工作区指令文件,由参数设置页面提供多选. */
-export const workspaceInstructionFilesSetting = defineSetting({
-  key: 'workspace.instructionFiles',
-  apply: 'nextTurn',
-  defaultValue: ['CLAUDE.md', 'AGENTS.md'],
-  schema: z.array(z.enum(WORKSPACE_INSTRUCTION_FILE_CANDIDATES)).max(20),
+    .array(z.enum(PROJECT_SKILL_SOURCES))
+    .max(64)
+    .transform((sources) => [...new Set(sources)]),
 });

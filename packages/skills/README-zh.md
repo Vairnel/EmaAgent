@@ -1,49 +1,66 @@
 # Skills
 
-[English](./README.md)
+[English](README.md)
 
-本包发现 SKILL.md, 维护技能目录, 按 Turn 应用启停设置, 并从 SkillHub 和 ClawHub 安装技能.
+`@ema-agent/skills` 负责管理 EmaAgent 按需加载的 `SKILL.md` 技能, 使用可辨识联合类型 (`Skill = GlobalSkill | ProjectSkill`) 区分两个作用域:
 
-## 身份和入口
+- `GlobalSkill` (`scope: 'global'`): 存放在 `<profileDir>/skills/<dirName>/SKILL.md` 下的全局技能 (来自在线市场安装或用户手动放入). 支持逐个启停与卸载.
+- `ProjectSkill` (`scope: 'project'`): 从当前项目挂载文件夹下 5 个白名单生态 (`PROJECT_SKILL_SOURCES`: `agents`, `claude`, `codex`, `cursor`, `gemini`, 各自对应 `.${source}/skills`) 只读扫描出来的项目技能. EmaAgent 不修改也不删除项目技能, 仅支持通过 `disabledProjectSourcesSetting` 按生态来源整体禁用.
 
-技能身份是 SKILL.md 的绝对路径, 同名技能用不同路径区分. Frontmatter 提供 name, 可选 version, description 和可选 when-to-use. 读取目录不等于把技能正文交给模型.
+磁盘上的 `SKILL.md` 是技能元信息与正文的唯一事实来源. `profile.db` 的 `skills` 表 (以可移植目录名 `dir_name` 为主键) 只保存全局技能的启停开关和可选的市场安装来源 (`skillhub` 或 `clawhub`), 技能目录内不写入任何隐藏标记文件.
 
-- `SkillStore(profileDb, userRoot, builtinRoot)` 扫描本地目录, 保存索引和开关, 完成安装并删除本地技能.
-- `createSkillRegistry({ store })` 创建注册表. 启动时先调用 `refreshCore`, 再读取 builtin 和 user 目录. `list(folderPaths)` 额外读取指定项目文件夹的技能.
-- `freezeSkillPool` 过滤禁用路径和项目来源, 按作用域, 名称, 路径排序, 建立本 Turn 的路径查找表.
-- `renderSkillListing` 生成系统提示词中的技能目录. Skill 工具使用同一个池查找路径, 调用时才读取完整 SKILL.md.
-- `createMarketService` 提供市场列表, 详情, 预览和来源状态; `createMarketInstaller` 安装和卸载市场技能.
+## 主要公开入口
 
-用法示例见英文 README. 宿主从 `disabledProjectSourcesSetting` 读取禁用来源, 而 `workspaceInstructionFilesSetting` 选择 CLAUDE.md 和 AGENTS.md 工作区指令文件, 拼接顺序也依此排列.
+- **`SkillService`**: 包的顶层主入口, 以受限并发 (`16`) 扫描 `skillsRoot` 并将 SQLite 中的 `enabled` 和 `marketSource` 直接合并到唯一的 `globalSkills` Map (每个 `GlobalSkill` 自带 `enabled` 和 `marketSource`), 按归一化单目录路径缓存项目技能扫描结果, 提供统一安全删除 (`delete(skillPath)`), 文件清单与预览 (`readContent`, `listFiles`, `readFilePreview`), 每轮 Turn 的有序启用技能快照 (`getEnabledSkills`, 直接返回 `ReadonlyMap<string, Skill>`), 并通过内部持有的 `SkillMarketService` 对外提供在线市场浏览/安装/取消安装 (`listMarketSkills`, `getMarketSkillDetail`, `getMarketFilePreview`, `installMarketSkill`, `cancelMarketSkillInstall`).
+- **`SkillMarketService` (`src/market/`)**: 纯市场服务, 不依赖 `SkillService` 也不接触 SQLite. 通过 `switch (source)` 直接分发给各市场纯协议客户端 (`SkillHubClient`, `ClawHubClient`), 各自保留独立命名接口 (`SkillHubListRequest` / `SkillHubListResult` 页码分页, `ClawHubListRequest` / `ClawHubListResult` 游标分页), 负责远端列表, 详情, 文件预览, 以及通过系统临时目录 (`os.tmpdir()`) 写入后 `rename` 落盘安装 (全局最多 `3` 个技能并发安装, FIFO `Map` 排队, 单技能最多 `6` 个文件并发下载), 并提供 `cancelInstall(source, slug)` 取消排队中或尚未 `rename` 的安装. 装入磁盘后即交由 `SkillService` 统一管理.
+- **Prompt 列表工具**: `renderSkillListing(skills: Iterable<Skill>)`.
+- **文件与解析工具 (`src/files/`)**: `parseSkillMarkdown` (支持第三方 YAML 未加引号冒号的行级容错重试), `assertPortableRelativePath`, `resolveFileInsideSkill`, `listSkillFiles`, `readSkillFilePreview`, `scanProjectSkills`.
+- **设置项 (`@ema-agent/skills/settings`)**: `disabledProjectSourcesSetting` (`skill.disabledProjectSources`, 类型为 `ProjectSkillSource[]`, 下一 Turn 生效).
+- **统一错误**: `SkillError` (`SkillErrorCode`) 与 `isSkillError`.
 
-## 扫描和 Turn 使用
+## 使用方式
 
-builtin 来自 profile 内的应用技能副本, user 来自用户目录, 两者都在 profile SQLite 的 skills 表保存索引和逐技能开关. user 也支持手动放入技能. 两类扫描只读取根目录的直接子目录.
+```ts
+import { Database } from '@ema-agent/storage';
+import { renderSkillListing, SkillService } from '@ema-agent/skills';
 
-重扫更新元数据, 保留已有 enabled 和 installed_at. 损坏技能不出现在目录里, 但保留索引和开关; 目录消失才删除索引. 根目录读取失败会抛错, 不能把它当成所有技能都被删除.
+const db = new Database({ kind: 'profile', path: profileDbPath });
+db.migrate();
 
-注册表按顺序执行 core 重扫. 目录读取等待首次装载, 不等待后续重扫. Project 从当前文件夹下的 .agents/skills, .claude/skills, .codex/skills, .cursor/skills, .gemini/skills 扫描, 按文件夹清单缓存, 显式调用 `refreshProjectFolders` 才更新. 不把 project 写进 skills 表, 来源开关由设置保存.
+const skills = new SkillService(db, { skillsRoot });
+await skills.refreshLocal();
 
-Project 扫描跳过隐藏条目和符号链接, 最深 6 层, 每个生态根最多遍历 2,000 个目录. 文件夹最多 5 路并发, 文件解析最多 16 路. Session 属于项目时使用该项目全部文件夹, 没有项目时使用 cwd, 空项目不添加 project 技能. 设置路由, Turn 准备和手动 compact 使用相同规则.
+const enabledSkills = await skills.getEnabledSkills({
+  folderPaths: projectFolderPaths,
+  disabledProjectSources: [],
+});
+const promptListing = renderSkillListing(enabledSkills.values());
 
-SkillPool 固定本 Turn 可见的目录, 安装或启停在下一 Turn 生效. 它不复制正文, Skill 工具调用时读取磁盘上的当前文件. Prompt 只包含 name, path, description, whenToUse. 描述最多 250 个 UTF-16 码元, 条目总预算为 8 KiB UTF-8, 超限后追加省略数量. 条目间换行和省略提示额外计算, 所以返回字符串不保证严格小于 8 KiB.
+const skillHubPage = await skills.listMarketSkills({
+  source: 'skillhub',
+  page: 1,
+  pageSize: 24,
+});
+const installPromise = skills.installMarketSkill('clawhub', 'code-review');
+// 在 rename 落盘前可随时取消:
+// skills.cancelMarketSkillInstall('clawhub', 'code-review');
+const installed = await installPromise;
+```
 
-用户选中的技能以 `{ type: 'skill_reference', name, path }` 存在 Session 消息中. name 用于历史展示, path 与当前池核对. Skill 工具返回含 frontmatter 的完整 SKILL.md 和资源目录提示, 不固定磁盘文件的版本.
+## 核心安全约束
 
-## 安装和删除
+- **路径与符号链接隔离**: 相对文件路径必须是跨平台 POSIX 路径 (<= 240 字符, 禁止 `..`, 反斜杠及 Windows 非法字符/保留设备名). 读取与删除前通过 `lstat` (拒绝符号链接) 与 `realpath` 归属校验防逃逸.
+- **有界扫描与预览**: 全局扫描并发上限 `16`, 自动跳过所有 `.` 开头隐藏目录; 项目扫描默认并发 `5` 文件夹 / `16` 文件, 深度 `6` 层, 每来源最多 `2,000` 目录, 跳过隐藏条目与符号链接 (可通过 `ScanProjectSkillsOptions` 覆盖). 文件清单上限深度 `4` 层与 `200` 项; 预览截断在 `300 KiB` (`SKILL_FILE_PREVIEW_MAX_BYTES`).
+- **市场下载, 系统临时目录 `rename` 与取消保护**: 单文件 <= `5 MiB`, 总计 <= `20 MiB`, 最多 `200` 文件, 必须含 `SKILL.md`; HTTP 10 秒超时 + 流式字节计数, 存在 `sha256` 时校验摘要, 解析 `SKILL.md` frontmatter 通过后写入系统临时目录 (`os.tmpdir()`), 再 `rename` 到 `<skillsRoot>/<dirName>`. 全局并发上限 `3` 个技能 (`runningInstalls` + 按目录名索引的 FIFO `waitingInstalls` `Map`), 单技能并发上限 `6` 个文件. `cancelInstall(source, slug)` 对排队中的任务立即拒绝 (`skill/market_install_cancelled`), 对正在下载或写入临时目录的任务中止请求并清理临时目录; 一旦进入 `rename` 阶段则不再干预并返回 `false`.
+- **防覆盖与只读保护**: 目标目录已存在时拒绝安装 (`skill/market_already_installed`) 绝不覆盖; 装上磁盘后的全局技能统一由 `SkillService.delete(skillPath)` 删除, 项目技能只读并拒绝删除 (`skill/not_deletable`).
+- **Prompt 目录预算**: 单条描述截断 `250` 字符, 总输出 UTF-8 上限 `8 KiB`, 超出后省略并附加省略数量提示.
 
-市场列表合并两个来源, 在当前结果批次内去掉重复身份并合并对应镜像, 再按下载数排序. 每次请求根据本地目录和 .ema-market.json 身份标记判断安装状态.
+## 本地验证
 
-市场数据保存在进程内缓存: 列表 5 分钟, 搜索 2 分钟, 详情 10 分钟, 文件预览 30 分钟, 最多 500 项. 列表和详情请求失败时可以返回旧缓存并附带来源状态. ClawHub 搜索没有下一页 cursor, 最多取 50 项. 合并 cursor 分别保存两个来源的下一页位置.
+```sh
+pnpm --filter "@ema-agent/skills..." build
+pnpm --filter @ema-agent/skills typecheck
+pnpm --filter "@ema-agent/skills test
+```
 
-安装重新读取文件清单, 校验可跨平台使用的相对路径, 文件大小和已有 SHA-256, 再把文本文件写进 userRoot 内的临时目录. 最多 200 个文件, 单文件 5 MiB, 总计 20 MiB. 有效 SKILL.md 和来源标记写完后, `finalizeInstall` 替换目标目录并保存索引, 保留已有索引的启停状态. 替换先删除目标再 rename, 因而 rename 失败时不具备事务回滚能力.
-
-不同技能可以并发下载, 相同来源和 slug 的重复安装会被拒绝. 正常结束或失败均清理临时目录, 启动时 `sweepOrphanStaging` 清理中断留下的目录. 市场卸载要求来源标记匹配. 本地 builtin/user 删除分别检查目标是对应根目录下的直接普通目录. 删除 builtin 只影响 profile 副本, 保留根目录, 普通重启不会重新铺设该技能.
-
-Server 路由在安装或删除后刷新注册表, 然后发出 `skills_changed`; 启停和重扫路由也发送此事件. 事件不带目录数据, Desktop 已打开的视图重新查询.
-
-## 阅读和验证
-
-目录生命周期和 Turn 选择看 `registry.ts`, `skillPool.ts`; 文件和索引写入看 `store.ts`; 项目扫描看 `sources/project.ts`. 市场浏览在 `sources/market/marketService.ts`, 安装在 `installService.ts`. HTTP 调用方在 `apps/server/src/routes/skills`, 模型调用方在 `src/builtin-tools/tools/SkillTool`.
-
-运行 `pnpm --filter @ema-agent/skills test`. 测试使用临时目录和真实 profile SQLite 验证扫描, 启停, 本地安装删除和注册表刷新. 项目测试覆盖多文件夹, 隐藏目录, 深度和系统允许创建的符号链接. 市场测试使用模拟来源检查重复身份和本地安装标记, 不验证真实上游下载或完整远程安装.
+测试使用临时目录, 内存 `profile.db` 以及模拟 HTTP/客户端替身, 不发起真实网络请求.

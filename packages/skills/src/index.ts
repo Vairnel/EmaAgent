@@ -1,36 +1,83 @@
+export { PROJECT_SKILL_SOURCES } from './types.js';
 export type {
-  SkillDescriptor,
-  SkillPool,
+  GlobalSkill,
+  ProjectSkill,
+  ProjectSkillSource,
+  Skill,
   SkillScope,
-  ParsedSkillMd,
-  SkillFrontmatter,
+  SkillWarning,
 } from './types.js';
-export type { SkillEvent } from './events.js';
+
+export { isSkillError, SkillError } from './errors.js';
+export type { SkillErrorCode, SkillErrorOptions } from './errors.js';
+
+export { disabledProjectSourcesSetting } from './settings.js';
+
 export {
+  assertPortableRelativePath,
+  listSkillFiles,
+  parseSkillMarkdown,
+  readSkillFilePreview,
+  resolveFileInsideSkill,
+  scanProjectSkills,
+  SKILL_FILE_PREVIEW_MAX_BYTES,
+  SKILL_FILES_MAX,
   SkillFrontmatterSchema,
   SkillNameSchema,
+} from './files/index.js';
+export type {
+  ParsedSkill,
+  ScanProjectSkillsOptions,
+  SkillFile,
+  SkillFilePreview,
+  SkillFrontmatter,
+} from './files/index.js';
+
+export {
+  renderSkillListing,
   SKILL_LISTING_BUDGET_BYTES,
   SKILL_LISTING_ENTRY_MAX_CHARS,
-  SKILL_FILES_MAX,
-  SKILL_FILE_PREVIEW_MAX_BYTES,
-} from './types.js';
+  SkillService,
+} from './service.js';
+export type {
+  GetEnabledSkillsOptions,
+  SkillServiceOptions,
+} from './service.js';
+
 export {
-  disabledProjectSourcesSetting,
-  WORKSPACE_INSTRUCTION_FILE_CANDIDATES,
-  workspaceInstructionFilesSetting,
-} from './settings.js';
-export { parseSkillMd } from './parser.js';
-export { assertPortableRelativePath, resolveFileInside } from './paths.js';
-export { freezeSkillPool, isSkillEnabled, renderSkillListing } from './skill-pool.js';
-export type { SkillEnablement, SkillPoolFreezeInput } from './skill-pool.js';
-export type { SkillRegistry, SkillRegistryDeps } from './registry.js';
-export { createSkillRegistry } from './registry.js';
-export { SkillStore, STAGING_PREFIX } from './store.js';
-export { PROJECT_ECOSYSTEMS, scanProjectSkills } from './sources/project.js';
-export type { ProjectEcosystem } from './sources/project.js';
-export { createMarketService, readMarketMeta } from './sources/market/market-service.js';
-export type { MarketListParams, MarketService, MarketServiceDeps } from './sources/market/market-service.js';
-export { createMarketInstaller, MarketInstallError } from './sources/market/install-service.js';
-export type { MarketInstaller, MarketInstallerDeps, MarketInstallResult } from './sources/market/install-service.js';
-export * from './sources/market/types.js';
-export { SkillNotFoundError, SkillPathError } from './errors.js';
+  MARKET_LIMITS,
+  MARKET_SOURCE_IDS,
+  marketSkillId,
+  sanitizeSkillDirName,
+} from './market/types.js';
+export type {
+  MarketSkillBase,
+  MarketSkillDetailBase,
+  MarketSkillFile,
+  MarketSourceId,
+} from './market/types.js';
+
+export { SKILLHUB_BASE_URL, SkillHubClient } from './market/skillhub.js';
+export type {
+  SkillHubListRequest,
+  SkillHubListResult,
+  SkillHubSkill,
+  SkillHubSkillDetail,
+} from './market/skillhub.js';
+
+export { CLAWHUB_BASE_URL, ClawHubClient } from './market/clawhub.js';
+export type {
+  ClawHubListRequest,
+  ClawHubListResult,
+  ClawHubSkill,
+  ClawHubSkillDetail,
+} from './market/clawhub.js';
+
+export { SkillMarketService } from './market/service.js';
+export type {
+  MarketListRequest,
+  MarketListResult,
+  MarketSkill,
+  MarketSkillDetail,
+  SkillMarketServiceOptions,
+} from './market/service.js';

@@ -176,3 +176,10 @@ CREATE TABLE settings (
   value_json TEXT    NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE skills (
+  dir_name      TEXT    PRIMARY KEY,
+  enabled       INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  market_source TEXT    CHECK (market_source IS NULL OR market_source IN ('skillhub', 'clawhub')),
+  updated_at    INTEGER NOT NULL
+);

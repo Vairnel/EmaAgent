@@ -1,65 +1,66 @@
 # Skills
 
-[中文](./README-zh.md)
+[中文](README-zh.md)
 
-This package discovers SKILL.md files, keeps a searchable skill directory, applies enablement settings for each Turn, and installs skills from SkillHub and ClawHub.
+`@ema-agent/skills` manages EmaAgent's on-demand `SKILL.md` skills across two scopes represented as a discriminated union (`Skill = GlobalSkill | ProjectSkill`):
 
-## Identity and entry points
+- `GlobalSkill` (`scope: 'global'`): stored directly under `<profileDir>/skills/<dirName>/SKILL.md` (installed from the online market or placed manually). EmaAgent supports per-skill enable/disable toggles and deletion for global skills.
+- `ProjectSkill` (`scope: 'project'`): discovered read-only from mounted project folders across 5 whitelisted ecosystem names (`PROJECT_SKILL_SOURCES`: `agents`, `claude`, `codex`, `cursor`, `gemini`, each mapped to `.${source}/skills`). Project skills are never modified or deleted by EmaAgent and are disabled only at the source level via `disabledProjectSourcesSetting`.
 
-A skill is identified by the absolute path of its SKILL.md file. Names are display labels and may repeat. Frontmatter provides name, optional version, description, and optional when-to-use. Reading the skill directory does not load the instructions into the model.
+Disk `SKILL.md` files are the single source of truth for skill metadata and instructions. `profile.db` (`skills` table, keyed by portable `dir_name`) only persists global skill enablement toggles and optional market install source (`skillhub` or `clawhub`), keeping skill directories free of internal dotfiles.
 
-- Construct `SkillStore(profileDb, userRoot, builtinRoot)` to scan local directories, save their indexes and enablement, finish installations, and delete local skills.
-- Create a registry with `createSkillRegistry({ store })`. Call `refreshCore` at startup before reading it. It reads builtin and user skills; `list(folderPaths)` also discovers project skills for the given folders.
-- `freezeSkillPool` filters disabled paths and project sources, sorts by scope, name, and path, then builds a path lookup for the Turn.
-- `renderSkillListing` builds the system-prompt directory. The Skill tool uses the same pool to find a path and reads its full SKILL.md when called.
-- `createMarketService` provides market lists, details, file previews, and source status. `createMarketInstaller` installs and uninstalls market skills.
+## Public Entry Points
+
+- **`SkillService`**: top-level entry point that scans `skillsRoot` with bounded concurrency (`16`) and merges SQLite `enabled` / `marketSource` directly onto each `GlobalSkill` in one `globalSkills` Map, caches project folder scans per normalized single folder path, persists toggles via `SkillsRepo`, exposes unified safe deletion (`delete(skillPath)`), reads skill files/previews (`readContent`, `listFiles`, `readFilePreview`), captures sorted per-Turn enabled snapshots (`getEnabledSkills`, returning `ReadonlyMap<string, Skill>`), and orchestrates online market browsing/install/cancel (`listMarketSkills`, `getMarketSkillDetail`, `getMarketFilePreview`, `installMarketSkill`, `cancelMarketSkillInstall`) through its owned `SkillMarketService`.
+- **`SkillMarketService` (`src/market/`)**: stateless market coordinator with zero dependency on `SkillService` or SQLite. Dispatches directly via `switch (source)` to pure protocol clients (`SkillHubClient`, `ClawHubClient`) with per-market named interfaces (`SkillHubListRequest` / `SkillHubListResult` with page numbers; `ClawHubListRequest` / `ClawHubListResult` with cursors), previews remote files, downloads/verifies/installs market skills through an OS temp directory (`os.tmpdir()`) + `rename` under bounded concurrency (`3` skills globally in FIFO `Map` queue, `6` files per skill), and cancels pending or uncommitted installs via `cancelInstall(source, slug)`.
+- **Prompt Listing Helper**: `renderSkillListing(skills: Iterable<Skill>)`.
+- **File & Parsing Helpers (`src/files/`)**: `parseSkillMarkdown` (with line-oriented quoting recovery for unquoted YAML colons), `assertPortableRelativePath`, `resolveFileInsideSkill`, `listSkillFiles`, `readSkillFilePreview`, `scanProjectSkills`.
+- **Settings (`@ema-agent/skills/settings`)**: `disabledProjectSourcesSetting` (`skill.disabledProjectSources`, `ProjectSkillSource[]`, applied on `nextTurn`).
+- **Errors**: unified `SkillError` (`SkillErrorCode`) and `isSkillError`.
+
+## Usage
 
 ```ts
-const registry = createSkillRegistry({ store });
-await registry.refreshCore();
-const entries = await registry.list(folderPaths);
-const pool = freezeSkillPool({
-  entries,
-  disabledPaths: store.listDisabledPaths(),
+import { Database } from '@ema-agent/storage';
+import { renderSkillListing, SkillService } from '@ema-agent/skills';
+
+const db = new Database({ kind: 'profile', path: profileDbPath });
+db.migrate();
+
+const skills = new SkillService(db, { skillsRoot });
+await skills.refreshLocal();
+
+const enabledSkills = await skills.getEnabledSkills({
+  folderPaths: projectFolderPaths,
   disabledProjectSources: [],
 });
-const listing = renderSkillListing(pool);
+const promptListing = renderSkillListing(enabledSkills.values());
+
+const skillHubPage = await skills.listMarketSkills({
+  source: 'skillhub',
+  page: 1,
+  pageSize: 24,
+});
+const installPromise = skills.installMarketSkill('clawhub', 'code-review');
+// Optional cancellation before rename commits the directory into skillsRoot:
+// skills.cancelMarketSkillInstall('clawhub', 'code-review');
+const installed = await installPromise;
 ```
 
-The host reads `disabledProjectSourcesSetting` for the real disabled-source list. `workspaceInstructionFilesSetting` selects workspace instruction files from CLAUDE.md and AGENTS.md, in that order.
+## Key Safety Contracts
 
-## Discovery and Turn use
+- **Path & symlink isolation**: relative file paths must be portable POSIX paths (<= 240 chars, no `..`, no backslashes, no Windows reserved names/characters). File reads and directory deletes check `lstat` (rejecting symlinks) and `realpath` containment before touching disk.
+- **Bounded scans & previews**: global scans cap concurrency at `16` and skip all dot-prefixed entries; project scans default to `5` folders / `16` files concurrency, depth `6`, `2,000` visited directories per source, skipping dotfiles and symlinks (customizable via `ScanProjectSkillsOptions`). File listings cap depth `4` and `200` files; previews cap at `300 KiB` (`SKILL_FILE_PREVIEW_MAX_BYTES`).
+- **Market install limits, atomic rename & cancellation**: single file <= `5 MiB`, total <= `20 MiB`, file count <= `200`, `SKILL.md` required, HTTP timeout `10s` with streaming byte counting, optional SHA-256 verification, and `SKILL.md` frontmatter validation before writing to `os.tmpdir()` and renaming into `<skillsRoot>/<dirName>`. Installs cap concurrency at `3` skills globally (`runningInstalls` + FIFO `waitingInstalls` `Map` keyed by normalized `dirName`) and `6` files per skill. `cancelInstall(source, slug)` immediately cancels queued installs or aborts running downloads/temp writes before `rename` (cleaning up the temp directory); once `rename` starts, cancellation returns `false` and leaves the installed skill intact.
+- **Conflict protection**: existing directories are never overwritten on install (`skill/market_already_installed`); once installed, both manually placed and market-installed global skills are deleted through `SkillService.delete(skillPath)` (project skills remain read-only and reject with `skill/not_deletable`).
+- **Prompt listing budget**: descriptions truncate at `250` chars and total listing output stops at `8 KiB` UTF-8 with an omission summary.
 
-| Scope | Content location | Index and enablement |
-| --- | --- | --- |
-| builtin | Profile-local copy of bundled skills | Profile SQLite skills table |
-| user | User skill directory, including market and manually placed skills | Profile SQLite skills table |
-| project | Current project folders' .agents/skills, .claude/skills, .codex/skills, .cursor/skills, .gemini/skills | In-memory directory cache; project-source settings |
+## Verify
 
-Builtin and user scans inspect direct child directories. A rescan updates metadata while retaining existing enabled and installed_at values. Invalid skills are omitted from the returned directory but keep their index and toggle; a missing directory removes its index. A root read failure does not mean that every skill has been deleted.
+```sh
+pnpm --filter "@ema-agent/skills..." build
+pnpm --filter @ema-agent/skills typecheck
+pnpm --filter @ema-agent/skills test
+```
 
-The registry serializes core rescans. Reads wait for the first core load, but do not wait for later rescans. Project results are cached by the folder list and change on `refreshProjectFolders`. Project scanning skips hidden entries and symbolic links, searches to depth 6, and visits at most 2,000 directories per ecosystem root. Folder scans use up to 5 concurrent tasks and file parsing up to 16.
-
-Server chooses all folders of a Session's project, or its cwd when there is no project. A project with no folders adds no project skills. Settings routes, Turn preparation, and manual compact use this selection.
-
-The pool fixes the available directory for one Turn. Installing or disabling a skill affects the next Turn. The pool does not copy file contents: the Skill tool reads the current file when called. Prompt entries use name, path, description, and whenToUse. Descriptions are limited to 250 UTF-16 code units; entries have an 8 KiB UTF-8 budget, followed by an omission notice when needed. Separating newlines and the notice are additional text, so this is not a strict bound on the returned string.
-
-A selected skill is saved in Session messages as `{ type: 'skill_reference', name, path }`. The name supports history display; the path is checked against the current pool. The Skill tool returns full SKILL.md, including frontmatter, and its resource directory. It does not freeze the file on disk.
-
-## Installation and deletion
-
-Market lists merge both sources, remove repeated identities and matching mirrors within the current result batch, then sort by downloads. Installation status is checked against the current local directory and its .ema-market.json identity marker on each request.
-
-Market data has a process-local cache: lists 5 minutes, searches 2 minutes, details 10 minutes, previews 30 minutes, at most 500 entries. List and detail failures may return stale data with source status. ClawHub search has no next-page cursor and is capped at 50 results. The combined cursor keeps the remaining position of each source.
-
-Installation reads a fresh file list, validates portable relative paths, checks sizes and available SHA-256 values, then writes text files to a temporary directory inside userRoot. Limits are 200 files, 5 MiB per file, and 20 MiB in total. A valid SKILL.md and the source marker must be written before `finalizeInstall` replaces the target directory and saves its index. Enablement is preserved when replacing an existing index. The replacement deletes the target before renaming, so it is not a rollback transaction if the rename fails.
-
-Downloads for different skills can proceed together; duplicate installs of the same source and slug are rejected. Cleanup removes the temporary directory on completion or failure. Startup uses `sweepOrphanStaging` to remove interrupted installations. Market uninstall requires a matching source marker. Local builtin/user deletion separately checks that the target is a direct ordinary directory within the configured root. Deleting a builtin skill removes only its profile copy and keeps the root directory, so ordinary restart does not seed it again.
-
-Server routes refresh the registry after installation or deletion, then emit `skills_changed`. Toggle and rescan routes also emit it. The event carries no directory data; open Desktop views query the current directory again.
-
-## Reading and verification
-
-Read `registry.ts` and `skillPool.ts` for directory lifetime and Turn selection, `store.ts` for filesystem and index updates, and `sources/project.ts` for project scanning. Market browsing is in `sources/market/marketService.ts`; installation is in `installService.ts`. HTTP consumers are under `apps/server/src/routes/skills`, and the model consumer is `src/builtin-tools/tools/SkillTool`.
-
-Run `pnpm --filter @ema-agent/skills test`. Tests use temporary directories and real profile SQLite databases for scans, toggles, local installation and deletion, and registry refresh. Project tests cover multiple folders, hidden directories, depth, and symbolic links where the OS permits creating them. Market tests check duplicate identities and local installation markers with simulated sources; they do not validate live upstream downloads or a complete remote installation.
+Tests run against temporary directories, in-memory `profile.db` instances, and mocked HTTP/client doubles without making real network calls.
