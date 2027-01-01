@@ -28,7 +28,7 @@ const turnRecords = usage.forTurn(turnId);
 
 - 未取得或不适用的用量保持 `null`, 不代表 0 或免费.
 - `inputTokens` 已包含缓存输入, 不要再次加上缓存读取或写入的 Token.
-- `quantity` 必须结合 `unit` 读取. TTS 使用提交文本的 UTF-16 长度, 单位为 `character`; STT 使用已知音频秒数, 单位为 `second`.
+- `quantity` 必须结合 `unit` 读取. TTS 和 STT 使用音频秒数, 单位为 `second`.
 - `durationMs` 是请求开始到返回或流结束的耗时, 不是生成音频的播放时长.
 - 失败和取消的请求也可能产生用量.
 

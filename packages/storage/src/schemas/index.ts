@@ -69,3 +69,10 @@ export type { NewSettingRow } from './profile/settings.js';
 
 export { skillsTable } from './profile/skills.js';
 export type { NewSkillRow, SkillMarketSourceColumn } from './profile/skills.js';
+
+export { usageRecordsTable } from './data/usage-records.js';
+export type {
+  NewUsageRecordRow,
+  UsageCapabilityColumn,
+  UsageRecordStatusColumn,
+} from './data/usage-records.js';

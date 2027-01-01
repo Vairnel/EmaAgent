@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { logging } from '@ema-agent/logging';
+import { log } from '@ema-agent/logging';
 import { SkillsRepo, type Database, type SkillRow } from '@ema-agent/storage';
 import { SkillError } from './errors.js';
 import {
@@ -372,13 +372,12 @@ export class SkillService {
       await mkdir(this.skillsRoot, { recursive: true });
       directories = await listSkillDirectories(this.skillsRoot);
     } catch (error) {
-      logging({
+      log({
         level: 'warn',
-        target: 'skills',
-        event: 'skills.global_scan_failed',
+        module: 'skills',
         message: 'Failed to scan global skills root directory.',
         error,
-        body: { rootPath: this.skillsRoot },
+        data: { rootPath: this.skillsRoot },
       });
       return;
     }
@@ -412,13 +411,12 @@ export class SkillService {
           };
           return skill;
         } catch (error) {
-          logging({
+          log({
             level: 'warn',
-            target: 'skills',
-            event: 'skills.skill_parse_failed',
+            module: 'skills',
             message: 'Global SKILL.md could not be parsed.',
             error,
-            body: { skillPath: join(dirPath, SKILL_FILENAME) },
+            data: { skillPath: join(dirPath, SKILL_FILENAME) },
           });
           return null;
         }

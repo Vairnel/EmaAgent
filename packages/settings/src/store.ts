@@ -1,4 +1,4 @@
-import { logging } from '@ema-agent/logging';
+import { log } from '@ema-agent/logging';
 import { SettingsRepo, type Database } from '@ema-agent/storage';
 import { SettingsError } from './errors.js';
 import type { SettingItem, SettingsEvent } from './types.js';
@@ -200,26 +200,24 @@ export class SettingsStore {
     try {
       raw = JSON.parse(valueJson) as unknown;
     } catch (error) {
-      logging({
+      log({
         level: 'warn',
-        target: 'settings',
-        event: 'settings.corrupted_json',
+        module: 'settings',
         message: 'Persisted setting JSON could not be parsed; falling back to default value.',
         error,
-        body: { key: current.key },
+        data: { key: current.key },
       });
       return;
     }
 
     const parsed = current.schema.safeParse(raw);
     if (!parsed.success) {
-      logging({
+      log({
         level: 'warn',
-        target: 'settings',
-        event: 'settings.invalid_value',
+        module: 'settings',
         message: 'Persisted setting value failed schema validation; falling back to default value.',
         error: parsed.error,
-        body: { key: current.key },
+        data: { key: current.key },
       });
       return;
     }

@@ -1,6 +1,6 @@
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { logging } from '@ema-agent/logging';
+import { log } from '@ema-agent/logging';
 import {
   PROJECT_SKILL_SOURCES,
   type ProjectSkill,
@@ -74,13 +74,12 @@ export async function scanProjectSkills(
       try {
         await realpath(folderPath);
       } catch (error) {
-        logging({
+        log({
           level: 'warn',
-          target: 'skills',
-          event: 'skills.project_folder_unreadable',
+          module: 'skills',
           message: 'Project folder could not be read during skill scan.',
           error,
-          body: { folderPath },
+          data: { folderPath },
         });
         return [];
       }
@@ -134,13 +133,12 @@ async function parseDiscoveredProjectSkills(
         };
         return skill;
       } catch (error) {
-        logging({
+        log({
           level: 'warn',
-          target: 'skills',
-          event: 'skills.skill_parse_failed',
+          module: 'skills',
           message: 'Project SKILL.md could not be parsed.',
           error,
-          body: { skillPath: filePath },
+          data: { skillPath: filePath },
         });
         return null;
       }
@@ -192,12 +190,11 @@ async function collectProjectSkillFiles(
   }
 
   if (truncated) {
-    logging({
+    log({
       level: 'warn',
-      target: 'skills',
-      event: 'skills.project_scan_truncated',
+      module: 'skills',
       message: 'Project skill directory scan stopped at directory limit.',
-      body: { sourceDir, limit: maxDirsPerSource },
+      data: { sourceDir, limit: maxDirsPerSource },
     });
   }
   return found;

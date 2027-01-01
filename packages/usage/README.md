@@ -28,7 +28,7 @@ The caller supplies a unique physical request ID, provider, model, optional Sess
 
 - Unknown or inapplicable counters stay `null`. They do not mean zero or free.
 - `inputTokens` already includes cached input. Do not add cache-read or cache-write counters to it again.
-- `quantity` must be read with `unit`. TTS uses submitted text length in UTF-16 code units with `character`; STT uses known audio seconds with `second`.
+- `quantity` must be read with `unit`. TTS and STT use audio duration in seconds with `second`.
 - `durationMs` measures request time, including streaming until it ends. It is not the playback duration of generated audio.
 - Failed and cancelled requests can still report usage.
 

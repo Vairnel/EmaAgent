@@ -1,3 +1,4 @@
+export type { UsageRecordListFilter, UsageRecordPageCursor } from '@ema-agent/storage';
 export type {
   UsageCapability,
   UsageRecord,

@@ -46,3 +46,10 @@ export type { SettingRow } from './profile/settings.js';
 
 export { SkillsRepo } from './profile/skills.js';
 export type { SkillRow } from './profile/skills.js';
+
+export { UsageRecordsRepo } from './data/usage-records.js';
+export type {
+  UsageRecordListFilter,
+  UsageRecordPageCursor,
+  UsageRecordRow,
+} from './data/usage-records.js';

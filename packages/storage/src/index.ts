@@ -20,6 +20,7 @@ export {
   ttsModelsTable,
   ttsProvidersTable,
   ttsVoicesTable,
+  usageRecordsTable,
 } from './schemas/index.js';
 export type {
   EmbedProviderAuthTypeColumn,
@@ -43,12 +44,15 @@ export type {
   NewTTSModelRow,
   NewTTSProviderRow,
   NewTTSVoiceRow,
+  NewUsageRecordRow,
   RerankProviderAuthTypeColumn,
   SkillMarketSourceColumn,
   STTProviderAuthTypeColumn,
   TTSProviderAuthTypeColumn,
   TTSProviderProtocolColumn,
   TTSVoiceSourceColumn,
+  UsageCapabilityColumn,
+  UsageRecordStatusColumn,
 } from './schemas/index.js';
 
 export {
@@ -67,6 +71,7 @@ export {
   TTSModelsRepo,
   TTSProvidersRepo,
   TTSVoicesRepo,
+  UsageRecordsRepo,
 } from './repos/index.js';
 export type {
   EmbedModelRow,
@@ -86,4 +91,7 @@ export type {
   TTSModelRow,
   TTSProviderRow,
   TTSVoiceRow,
+  UsageRecordListFilter,
+  UsageRecordPageCursor,
+  UsageRecordRow,
 } from './repos/index.js';

@@ -1,8 +1,8 @@
-import type { UsageRecordRow } from '@ema-agent/storage';
+import type { UsageCapabilityColumn, UsageRecordStatusColumn } from '@ema-agent/storage';
 
-export type UsageCapability = UsageRecordRow['capability'];
+export type UsageCapability = UsageCapabilityColumn;
 
-export type UsageRecordStatus = UsageRecordRow['status'];
+export type UsageRecordStatus = UsageRecordStatusColumn;
 
 export interface UsageRecord {
   id: string;
@@ -11,26 +11,25 @@ export interface UsageRecord {
   providerId: string;
   modelId: string;
   capability: UsageCapability;
-  /** 请求结束时的结果; 失败或取消也可能已产生用量. */
+  /** Outcome when the request ended; failed or cancelled calls may still have reported usage. */
   status: UsageRecordStatus;
-  /** 供应商报告的输入 Token 总数, 已包含缓存部分; Rerank 为报告的查询及文档处理 Token. */
+  /** Total provider-reported input tokens (already includes cache read/write); rerank query+document tokens. */
   inputTokens: number | null;
   outputTokens: number | null;
-  /** 输入中从缓存读取的 Token 数, 不应再加到 inputTokens. */
+  /** Input tokens read from prompt cache; already included in inputTokens and must not be added again. */
   cacheReadInputTokens: number | null;
-  /** 输入中写入缓存的 Token 数, 不应再加到 inputTokens. */
+  /** Input tokens written to prompt cache; already included in inputTokens and must not be added again. */
   cacheWriteInputTokens: number | null;
   /**
-   * 非 Token 用量, 必须结合 unit 读取, 不是费用或调用耗时.
-   * TTS 为实际提交文本的 UTF-16 长度; STT 为转写结果时间段中已知的音频秒数.
-   * null 表示没有取得这种用量或不适用, 不表示免费或用量为 0.
+   * Non-token usage paired with unit (never cost or wall-clock call latency).
+   * TTS and STT record audio duration in seconds; null means unreported or not applicable, not zero or free.
    */
   quantity: number | null;
-  /** quantity 的单位: TTS 使用 character, STT 已知时使用 second; null 表示未取得或不适用. Token 使用专门字段. */
+  /** Unit for quantity (for example 'second' for TTS/STT audio duration); null when unreported or not applicable. */
   unit: string | null;
-  /** 从请求开始到返回, 流读取结束或抛错的毫秒耗时, 不是生成音频的播放时长. */
+  /** Wall-clock milliseconds from request start until response, stream completion, or error. */
   durationMs: number;
   errorCode: string | null;
-  /** 请求开始时的 Unix 毫秒时间; 结束后才写入记录, 排序仍使用开始时间. */
+  /** Request start Unix timestamp in milliseconds; persisted after completion and used for ordering. */
   createdAt: number;
 }
