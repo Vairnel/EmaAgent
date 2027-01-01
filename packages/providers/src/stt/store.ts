@@ -17,6 +17,7 @@ import {
   serializeOptionalJson,
 } from '../serialization.js';
 import type { ProviderAuth } from '../types.js';
+import { findBoundModules } from '../model-bindings.js';
 import { isBuiltinSTTProvider } from './providers/index.js';
 import type { STTModel, STTProvider } from './types.js';
 
@@ -132,38 +133,48 @@ export class STTProviderStore {
     });
   }
 
-  /** Explicitly deletes dependent rows across tables in one transaction (SQL foreign keys are disabled). */
-  deleteProvider(providerId: string): void {
-    this.db.transaction(() => {
+  /** Explicitly deletes dependent rows across tables in one transaction and returns unbound module slots. */
+  deleteProvider(providerId: string): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
+      const unbound = findBoundModules(this.bindingsRepo, STT_BINDING_MODULES, providerId);
       this.bindingsRepo.deleteByProvider(STT_BINDING_MODULES, providerId);
       this.modelsRepo.deleteByProvider(providerId);
       this.oauthRepo.delete(providerId);
       this.providersRepo.delete(providerId);
+      return unbound;
     });
   }
 
-  upsertModel(providerId: string, model: STTModel): void {
-    this.db.transaction(() => {
+  upsertModel(providerId: string, model: STTModel): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
       this.modelsRepo.upsert(toNewModelRow(providerId, model));
       if (!model.enabled) {
+        const unbound = findBoundModules(this.bindingsRepo, STT_BINDING_MODULES, providerId, model.id);
         this.bindingsRepo.deleteByModel(STT_BINDING_MODULES, providerId, model.id);
+        return unbound;
       }
+      return [];
     });
   }
 
-  setModelEnabled(providerId: string, modelId: string, enabled: boolean): void {
-    this.db.transaction(() => {
+  setModelEnabled(providerId: string, modelId: string, enabled: boolean): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
       this.modelsRepo.setEnabled(providerId, modelId, enabled);
       if (!enabled) {
+        const unbound = findBoundModules(this.bindingsRepo, STT_BINDING_MODULES, providerId, modelId);
         this.bindingsRepo.deleteByModel(STT_BINDING_MODULES, providerId, modelId);
+        return unbound;
       }
+      return [];
     });
   }
 
-  deleteModel(providerId: string, modelId: string): void {
-    this.db.transaction(() => {
+  deleteModel(providerId: string, modelId: string): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
+      const unbound = findBoundModules(this.bindingsRepo, STT_BINDING_MODULES, providerId, modelId);
       this.modelsRepo.delete(providerId, modelId);
       this.bindingsRepo.deleteByModel(STT_BINDING_MODULES, providerId, modelId);
+      return unbound;
     });
   }
 

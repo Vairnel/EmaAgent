@@ -5,6 +5,7 @@ import {
 } from '@ema-agent/storage';
 import type { EmbedProviderService } from './embed/service.js';
 import { ProviderError } from './errors.js';
+import type { ProviderEvent } from './events.js';
 import type { LLMProviderService } from './llm/service.js';
 import type { RerankProviderService } from './rerank/service.js';
 import type { STTProviderService } from './stt/service.js';
@@ -52,6 +53,30 @@ export interface ModelBindingsServiceOptions {
   readonly rerank: RerankProviderService;
   readonly stt: STTProviderService;
   readonly tts: TTSProviderService;
+  /** Optional event sink invoked after set() or delete() commits to profile.db. */
+  readonly emit?: (event: ProviderEvent) => void;
+}
+
+/**
+ * Finds currently bound module slots matching providerId (and optional modelId) inside a modality store
+ * transaction right before cascade deletion so callers can emit exact model_binding_deleted events.
+ */
+export function findBoundModules(
+  bindingsRepo: ModelBindingsRepo,
+  modules: readonly ModelBindingModuleColumn[],
+  providerId: string,
+  modelId?: string,
+): ModelBindingModuleColumn[] {
+  const allowed = new Set<ModelBindingModuleColumn>(modules);
+  return bindingsRepo
+    .listAll()
+    .filter(
+      (row) =>
+        allowed.has(row.module)
+        && row.providerId === providerId
+        && (modelId === undefined || row.modelId === modelId),
+    )
+    .map((row) => row.module);
 }
 
 /**
@@ -67,6 +92,7 @@ export class ModelBindingsService {
   private readonly rerank: RerankProviderService;
   private readonly stt: STTProviderService;
   private readonly tts: TTSProviderService;
+  private readonly emit: (event: ProviderEvent) => void;
 
   constructor(options: ModelBindingsServiceOptions) {
     this.repo = new ModelBindingsRepo(options.db);
@@ -75,6 +101,13 @@ export class ModelBindingsService {
     this.rerank = options.rerank;
     this.stt = options.stt;
     this.tts = options.tts;
+    this.emit = (event) => {
+      try {
+        options.emit?.(event);
+      } catch {
+        // Event sink failures must never roll back or fail already-committed binding changes.
+      }
+    };
   }
 
   get(module: ModelBindingModule): ModelBinding | undefined {
@@ -104,11 +137,15 @@ export class ModelBindingsService {
       modelId: normalizedModelId,
     };
     this.repo.upsert(binding);
+    this.emit({ type: 'model_binding_updated', binding });
     return binding;
   }
 
   delete(module: ModelBindingModule): void {
-    this.repo.delete(module);
+    const deleted = this.repo.delete(module);
+    if (deleted > 0) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
   }
 
   private assertModelEligible(

@@ -24,11 +24,11 @@ import {
 const db = new Database({ kind: 'profile', path: profileDbPath });
 db.migrate();
 
-const llm = new LLMProviderService(db, devModelsCachePath);
-const embed = new EmbedProviderService(db);
-const rerank = new RerankProviderService(db);
-const stt = new STTProviderService(db);
-const tts = new TTSProviderService(db);
+const llm = new LLMProviderService(db, { devModelsFilePath: devModelsCachePath, emit });
+const embed = new EmbedProviderService(db, { emit });
+const rerank = new RerankProviderService(db, { emit });
+const stt = new STTProviderService(db, { emit });
+const tts = new TTSProviderService(db, { emit });
 
 llm.init();
 embed.init();
@@ -36,7 +36,7 @@ rerank.init();
 stt.init();
 tts.init();
 
-const bindings = new ModelBindingsService({ db, llm, embed, rerank, stt, tts });
+const bindings = new ModelBindingsService({ db, llm, embed, rerank, stt, tts, emit });
 
 llm.update('siliconflow', { auth: { type: 'api_key', apiKey: 'sk-...' } });
 llm.createModel('siliconflow', {
@@ -97,6 +97,10 @@ Built-in provider definitions live in code. `init()` loads them into memory and 
   - `tts`: `'tts'`
 - Vision reuses `LLMProviderService` directly rather than duplicating providers and models: `bindings.set('vision', providerId, modelId)` requires an enabled LLM model with `supportsImage === true`.
 - `ModelBindingsService` reads `model_bindings` directly without an in-memory cache (at most 7 rows). Each modality store clears matching bindings in the same SQLite transaction whenever a custom provider is deleted, a model is deleted or disabled, or an LLM model has `supportsImage` turned off (which clears only `'vision'`).
+
+### Incremental change events (`ProviderEvent`)
+
+All six services accept an optional `emit?: (event: ProviderEvent) => void` callback (`LLMProviderServiceOptions`, `ProviderServiceOptions`, `ModelBindingsServiceOptions`). Every mutating operation emits incremental `ProviderEvent` payloads only after SQLite commits and memory updates complete (`provider_upserted`, `provider_deleted`, `provider_model_upserted`, `provider_model_enabled_changed`, `provider_model_deleted`, `provider_models_replaced`, `tts_voice_upserted`, `tts_voice_deleted`, `tts_voices_cleared`, `model_binding_updated`, `model_binding_deleted` including cascade unbinds). Listener errors are isolated and never roll back saved rows.
 
 ## Verify
 

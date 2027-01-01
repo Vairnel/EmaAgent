@@ -24,11 +24,11 @@ import {
 const db = new Database({ kind: 'profile', path: profileDbPath });
 db.migrate();
 
-const llm = new LLMProviderService(db, devModelsCachePath);
-const embed = new EmbedProviderService(db);
-const rerank = new RerankProviderService(db);
-const stt = new STTProviderService(db);
-const tts = new TTSProviderService(db);
+const llm = new LLMProviderService(db, { devModelsFilePath: devModelsCachePath, emit });
+const embed = new EmbedProviderService(db, { emit });
+const rerank = new RerankProviderService(db, { emit });
+const stt = new STTProviderService(db, { emit });
+const tts = new TTSProviderService(db, { emit });
 
 llm.init();
 embed.init();
@@ -36,7 +36,7 @@ rerank.init();
 stt.init();
 tts.init();
 
-const bindings = new ModelBindingsService({ db, llm, embed, rerank, stt, tts });
+const bindings = new ModelBindingsService({ db, llm, embed, rerank, stt, tts, emit });
 
 llm.update('siliconflow', { auth: { type: 'api_key', apiKey: 'sk-...' } });
 llm.createModel('siliconflow', {
@@ -97,6 +97,10 @@ const visionComplete = llm.createCompletion('siliconflow', 'Qwen/Qwen2.5-VL-72B-
   - `tts`: `'tts'`
 - Vision 直接复用 `LLMProviderService`, 不再重复维护独立供应商与模型表: `bindings.set('vision', providerId, modelId)` 要求目标 LLM 模型已启用且 `supportsImage === true`.
 - `ModelBindingsService` 直接读库不做内存缓存 (表内最多 7 行). 各模态 store 在删除自定义供应商, 删除或禁用模型, 以及把 LLM 模型的 `supportsImage` 改为 `false` (仅解绑 `'vision'`) 时, 会在同一个 SQLite 事务里同步清除受影响的绑定行.
+
+### 增量变更事件 (`ProviderEvent`)
+
+全部六个服务都支持传入可选的 `emit?: (event: ProviderEvent) => void` 回调 (`LLMProviderServiceOptions`, `ProviderServiceOptions`, `ModelBindingsServiceOptions`). 每次写操作仅在 SQLite 提交且内存更新完成后推送对应的增量事件 (`provider_upserted`, `provider_deleted`, `provider_model_upserted`, `provider_model_enabled_changed`, `provider_model_deleted`, `provider_models_replaced`, `tts_voice_upserted`, `tts_voice_deleted`, `tts_voices_cleared`, `model_binding_updated`, 以及含连带解绑在内的 `model_binding_deleted`). 回调内部抛错会被隔离, 不会回滚已落库的数据.
 
 ## 本地验证
 

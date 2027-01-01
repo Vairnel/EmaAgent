@@ -10,6 +10,7 @@ import {
 } from '@ema-agent/llm';
 import type { Database } from '@ema-agent/storage';
 import { ProviderError } from '../errors.js';
+import type { ProviderEvent, ProviderServiceOptions } from '../events.js';
 import type { ProviderValidationResult } from '../types.js';
 import {
   assertPositiveInteger,
@@ -109,20 +110,32 @@ function sortedModels(models: ReadonlyMap<string, LLMModel>): readonly LLMModel[
   return [...models.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+export interface LLMProviderServiceOptions extends ProviderServiceOptions {
+  /** Optional path to the cached models.dev JSON snapshot loaded on init() and updated by fetchDevModels(). */
+  readonly devModelsFilePath?: string;
+}
+
 /**
  * Manages LLM providers, protocol switches, models (persisted + in-memory remote discovery),
  * connectivity probes, and runtime LLMStream / LLMComplete creation.
  */
 export class LLMProviderService {
   private readonly store: LLMProviderStore;
+  private readonly devModelsFilePath?: string;
+  private readonly emit: (event: ProviderEvent) => void;
   /** Every active provider (code built-ins overlaid with SQLite edits plus custom providers), keyed by providerId. */
   private readonly providers = new Map<string, LLMProviderRecord>();
 
-  constructor(
-    db: Database,
-    private readonly devModelsFilePath?: string,
-  ) {
+  constructor(db: Database, options: LLMProviderServiceOptions = {}) {
     this.store = new LLMProviderStore(db);
+    this.devModelsFilePath = options.devModelsFilePath;
+    this.emit = (event) => {
+      try {
+        options.emit?.(event);
+      } catch {
+        // Event sink failures must never roll back or fail already-committed provider changes.
+      }
+    };
   }
 
   /**
@@ -195,6 +208,7 @@ export class LLMProviderService {
 
     this.store.createProvider(provider);
     this.providers.set(provider.id, { provider, models: new Map() });
+    this.emit({ type: 'provider_upserted', modality: 'llm', provider });
     return provider;
   }
 
@@ -234,6 +248,7 @@ export class LLMProviderService {
 
     this.store.updateProvider(updated);
     record.provider = updated;
+    this.emit({ type: 'provider_upserted', modality: 'llm', provider: updated });
     return updated;
   }
 
@@ -261,6 +276,7 @@ export class LLMProviderService {
       protocol: activatedProtocol,
     };
     record.provider = updated;
+    this.emit({ type: 'provider_upserted', modality: 'llm', provider: updated });
     return updated;
   }
 
@@ -270,8 +286,12 @@ export class LLMProviderService {
       throw new ProviderError('provider/builtin_protected', `Built-in provider "${providerId}" cannot be deleted`);
     }
 
-    this.store.deleteProvider(providerId);
+    const unbound = this.store.deleteProvider(providerId);
     this.providers.delete(providerId);
+    this.emit({ type: 'provider_deleted', modality: 'llm', providerId });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
   }
 
   listModels(providerId: string): readonly LLMModel[] {
@@ -316,6 +336,12 @@ export class LLMProviderService {
     this.store.upsertModel(providerId, model);
     record.models.set(model.id, model);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_upserted',
+      modality: 'llm',
+      providerId,
+      model,
+    });
     return model;
   }
 
@@ -352,9 +378,18 @@ export class LLMProviderService {
       supportsTemperature: options.supportsTemperature ?? existing.supportsTemperature,
     };
 
-    this.store.upsertModel(providerId, updated);
+    const unbound = this.store.upsertModel(providerId, updated);
     record.models.set(updated.id, updated);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_upserted',
+      modality: 'llm',
+      providerId,
+      model: updated,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return updated;
   }
 
@@ -370,24 +405,54 @@ export class LLMProviderService {
 
     if (existing.source === 'manual') {
       const updated: LLMModel = { ...existing, enabled };
-      this.store.setModelEnabled(providerId, modelId, enabled);
+      const unbound = this.store.setModelEnabled(providerId, modelId, enabled);
       record.models.set(modelId, updated);
       this.syncProviderModels(record);
+      this.emit({
+        type: 'provider_model_enabled_changed',
+        modality: 'llm',
+        providerId,
+        modelId,
+        enabled,
+      });
+      for (const module of unbound) {
+        this.emit({ type: 'model_binding_deleted', module });
+      }
       return updated;
     }
 
     if (enabled) {
       const updated: LLMModel = { ...existing, source: 'remote', enabled: true };
-      this.store.upsertModel(providerId, updated);
+      const unbound = this.store.upsertModel(providerId, updated);
       record.models.set(modelId, updated);
       this.syncProviderModels(record);
+      this.emit({
+        type: 'provider_model_enabled_changed',
+        modality: 'llm',
+        providerId,
+        modelId,
+        enabled: true,
+      });
+      for (const module of unbound) {
+        this.emit({ type: 'model_binding_deleted', module });
+      }
       return updated;
     }
 
     const disabled: LLMModel = { ...existing, source: 'remote', enabled: false };
-    this.store.deleteModel(providerId, modelId);
+    const unbound = this.store.deleteModel(providerId, modelId);
     record.models.set(modelId, disabled);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_enabled_changed',
+      modality: 'llm',
+      providerId,
+      modelId,
+      enabled: false,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return disabled;
   }
 
@@ -395,11 +460,21 @@ export class LLMProviderService {
     const record = this.requireRecord(providerId);
     const existing = this.requireModel(record, modelId);
 
-    if (existing.source === 'manual' || existing.enabled) {
-      this.store.deleteModel(providerId, modelId);
-    }
+    const unbound =
+      existing.source === 'manual' || existing.enabled
+        ? this.store.deleteModel(providerId, modelId)
+        : [];
     record.models.delete(modelId);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_deleted',
+      modality: 'llm',
+      providerId,
+      modelId,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
   }
 
   /**
@@ -414,13 +489,16 @@ export class LLMProviderService {
       const devId = record.provider.devId;
       if (!devId) continue;
       let changed = false;
+      const unbound = new Set<'memory-llm' | 'narrative-llm' | 'vision'>();
 
       for (const [modelId, model] of record.models) {
         if (model.source !== 'remote') continue;
         const enriched = applyDevModel(model, devId);
         if (!enriched) continue;
         if (enriched.enabled) {
-          this.store.upsertModel(record.provider.id, enriched);
+          for (const module of this.store.upsertModel(record.provider.id, enriched)) {
+            unbound.add(module as 'memory-llm' | 'narrative-llm' | 'vision');
+          }
         }
         record.models.set(modelId, enriched);
         changed = true;
@@ -428,6 +506,15 @@ export class LLMProviderService {
 
       if (changed) {
         this.syncProviderModels(record);
+        this.emit({
+          type: 'provider_models_replaced',
+          modality: 'llm',
+          providerId: record.provider.id,
+          models: record.provider.models,
+        });
+        for (const module of unbound) {
+          this.emit({ type: 'model_binding_deleted', module });
+        }
       }
     }
   }
@@ -443,6 +530,7 @@ export class LLMProviderService {
     const remoteById = new Map(remoteList.map((item) => [item.id, item]));
 
     const nextModels = new Map<string, LLMModel>();
+    const unbound = new Set<'memory-llm' | 'narrative-llm' | 'vision'>();
 
     // 1. Preserve manual models untouched and refresh enabled remote models.
     for (const [modelId, existing] of record.models) {
@@ -454,7 +542,9 @@ export class LLMProviderService {
         const latestRemote = remoteById.get(modelId);
         if (latestRemote) {
           const refreshed = buildRemoteModel(record.provider.devId, latestRemote, true);
-          this.store.upsertModel(providerId, refreshed);
+          for (const module of this.store.upsertModel(providerId, refreshed)) {
+            unbound.add(module as 'memory-llm' | 'narrative-llm' | 'vision');
+          }
           nextModels.set(modelId, refreshed);
         } else {
           nextModels.set(modelId, existing);
@@ -470,6 +560,15 @@ export class LLMProviderService {
 
     record.models = nextModels;
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_models_replaced',
+      modality: 'llm',
+      providerId,
+      models: record.provider.models,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return record.provider.models;
   }
 

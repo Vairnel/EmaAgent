@@ -27,7 +27,7 @@ import { SettingsStore } from '@ema-agent/settings';
 
 const settings = new SettingsStore(profileDb, {
   settings: [maxIterationsSetting],
-  onWarn: (key, reason) => console.warn('setting fallback', key, reason),
+  emit: (event) => appEvents.emit(event),
 });
 
 const current = settings.get(maxIterationsSetting);
@@ -39,8 +39,8 @@ settings.delete(maxIterationsSetting);
 
 - **Single merged map and register-before-use**: `SettingsStore` keeps one `Map<string, SettingItem<unknown>>`. On construction (or on `register()`), each static item starts at `defaultValue` and is overlaid with any valid SQLite row. Accessing an unregistered setting throws `SettingsError('settings/not_registered')`.
 - **Zero-parse reads with clone isolation**: Because persisted rows are parsed and validated once on load (and on every write), `get(item)` returns a `structuredClone` of the cached `value` directly without re-running Zod or querying SQLite.
-- **Corrupted or invalid rows**: Persisted rows that fail `JSON.parse` (`corrupted_json`) or fail `item.schema` (`invalid_value`) invoke `onWarn` once on load and keep `defaultValue` in memory without modifying the database row.
-- **Atomic writes and ordering**: `set()` and `setMany()` validate and JSON-serialize all proposed values before touching SQLite (`setMany()` writes in one transaction). Memory is updated and listeners are invoked synchronously with `changedKeys: readonly string[]` only after SQLite commits. Listener errors propagate without reverting saved rows.
+- **Corrupted or invalid rows**: Persisted rows that fail `JSON.parse` or fail `item.schema` log a warning via `@ema-agent/logging` on load and keep `defaultValue` in memory without modifying the database row.
+- **Atomic writes and ordering**: `set()` and `setMany()` validate and JSON-serialize all proposed values before touching SQLite (`setMany()` writes in one transaction). Memory is updated and the optional `emit` callback is invoked with `{ type: 'settings_changed', changes }` (carrying cloned effective values, including restored defaults after `delete()`) only after SQLite commits. Errors inside `emit` are isolated and never fail or revert saved rows.
 - **Cross-field constraints**: When two values must satisfy a joint invariant, declare them together as one object `SettingItem` with a Zod `.refine(...)` rather than splitting across multiple keys.
 - **Apply policy**: `apply` (`'immediate' | 'nextOperation' | 'nextTurn' | 'restart'`) documents when consumers read the new value and is rendered by the settings UI; `SettingsStore` itself does not schedule reads.
 

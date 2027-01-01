@@ -26,7 +26,6 @@ export {
 export type { ParsedSkill, SkillFrontmatter } from './parse.js';
 
 export {
-  emitWarning,
   GLOBAL_SKILL_SCAN_CONCURRENCY,
   mapConcurrent,
   scanProjectSkills,

@@ -15,6 +15,7 @@ import {
   type ClawHubSkill,
   type ClawHubSkillDetail,
   type MarketSkillFile,
+  type SkillEvent,
   type SkillHubSkill,
   type SkillHubSkillDetail,
 } from '../src/index.js';
@@ -342,8 +343,14 @@ describe('SkillService market orchestration and SkillMarketService install safet
       }),
     });
 
-    const skills = new SkillService(db, { skillsRoot, market });
+    const events: SkillEvent[] = [];
+    const skills = new SkillService(db, {
+      skillsRoot,
+      market,
+      emit: (event) => events.push(event),
+    });
     await skills.refreshLocal();
+    events.length = 0;
 
     const hubPage = await skills.listMarketSkills({ source: 'skillhub', page: 1, pageSize: 20 });
     expect(hubPage.source).toBe('skillhub');
@@ -374,6 +381,7 @@ describe('SkillService market orchestration and SkillMarketService install safet
     expect(installed.enabled).toBe(true);
     expect(installed.marketSource).toBe('clawhub');
     expect(new SkillsRepo(db).get('demo-skill')?.marketSource).toBe('clawhub');
+    expect(events).toEqual([{ type: 'skill_installed', skill: installed }]);
 
     // No extra staging or dotfiles exist inside skillsRoot after rename.
     expect((await readdir(skillsRoot)).sort()).toEqual(['demo-skill', 'manual-skill']);
@@ -389,9 +397,13 @@ describe('SkillService market orchestration and SkillMarketService install safet
     );
 
     // Once installed onto disk, deleting goes through the unified SkillService.delete(skill.path).
+    events.length = 0;
     await skills.delete(installed.path);
     expect(new SkillsRepo(db).get('demo-skill')).toBeUndefined();
     expect((await skills.list()).map((skill) => skill.name)).toEqual(['manual-skill']);
+    expect(events).toEqual([
+      { type: 'skill_deleted', path: installed.path, dirName: 'demo-skill' },
+    ]);
   });
 
   it('rejects checksum mismatches, traversal paths, invalid frontmatter, and duplicate installs cleanly', async () => {
@@ -546,8 +558,14 @@ describe('SkillService market orchestration and SkillMarketService install safet
       }),
     });
 
-    const skills = new SkillService(db, { skillsRoot, market });
+    const events: SkillEvent[] = [];
+    const skills = new SkillService(db, {
+      skillsRoot,
+      market,
+      emit: (event) => events.push(event),
+    });
     await skills.refreshLocal();
+    events.length = 0;
 
     // Start 3 active installs to fill all 3 slots, plus 2 queued installs (skill-4 and skill-5).
     const p1 = skills.installMarketSkill('clawhub', 'skill-1');

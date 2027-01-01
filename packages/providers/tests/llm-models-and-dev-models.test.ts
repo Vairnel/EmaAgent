@@ -91,7 +91,7 @@ describe('LLMProviderService Scheme A model persistence and models.dev enrichmen
       throw new Error(`Unexpected URL: ${url}`);
     });
 
-    const service = new LLMProviderService(db, devModelsPath);
+    const service = new LLMProviderService(db, { devModelsFilePath: devModelsPath });
     service.init();
     service.update('deepseek', { auth: { type: 'api_key', apiKey: 'sk-ds' } });
 
@@ -169,7 +169,7 @@ describe('LLMProviderService Scheme A model persistence and models.dev enrichmen
 
     // 6. Fresh service restart loads only persisted models (manual + enabled remote), dropping disabled remote entries.
     clearDevModelsCache();
-    const restarted = new LLMProviderService(db, devModelsPath);
+    const restarted = new LLMProviderService(db, { devModelsFilePath: devModelsPath });
     restarted.init();
     expect(restarted.listModels('deepseek').map((model) => model.id)).toEqual([
       'deepseek-chat',

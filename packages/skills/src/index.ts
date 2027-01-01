@@ -4,8 +4,8 @@ export type {
   ProjectSkill,
   ProjectSkillSource,
   Skill,
+  SkillEvent,
   SkillScope,
-  SkillWarning,
 } from './types.js';
 
 export { isSkillError, SkillError } from './errors.js';

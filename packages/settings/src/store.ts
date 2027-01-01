@@ -1,14 +1,13 @@
+import { logging } from '@ema-agent/logging';
 import { SettingsRepo, type Database } from '@ema-agent/storage';
 import { SettingsError } from './errors.js';
-import type { SettingItem } from './types.js';
-
-export type SettingWarnReason = 'corrupted_json' | 'invalid_value';
+import type { SettingItem, SettingsEvent } from './types.js';
 
 export interface SettingsStoreOptions {
   /** Initial settings registered at startup; duplicate keys throw SettingsError('settings/duplicate_key'). */
   readonly settings?: readonly SettingItem<unknown>[];
-  /** Optional warning callback invoked once when a persisted SQLite row is corrupted or fails schema validation on load. */
-  readonly onWarn?: (settingKey: string, reason: SettingWarnReason) => void;
+  /** Optional event sink invoked after set(), setMany(), or delete() commits to SQLite and updates memory. */
+  readonly emit?: (event: SettingsEvent) => void;
 }
 
 function serializeSettingValue(settingKey: string, value: unknown): string {
@@ -36,18 +35,23 @@ function serializeSettingValue(settingKey: string, value: unknown): string {
 /**
  * In-memory cached, SQLite-backed store for typed application settings.
  * Merges registered static SettingItem defaults with persisted profile.db overrides into a single Map on load;
- * reads return cloned cached values directly, while writes commit to SQLite first, update memory, then emit changed keys.
+ * reads return cloned cached values directly, while writes commit to SQLite first, update memory, then emit changes.
  */
 export class SettingsStore {
   private readonly repo: SettingsRepo;
-  private readonly onWarn?: (settingKey: string, reason: SettingWarnReason) => void;
+  private readonly emit: (event: SettingsEvent) => void;
   /** Registered settings keyed by item.key, each holding its current validated value (SQLite override or defaultValue). */
   private readonly settings = new Map<string, SettingItem<unknown>>();
-  private readonly listeners = new Set<(changedKeys: readonly string[]) => void>();
 
   constructor(db: Database, options: SettingsStoreOptions = {}) {
     this.repo = new SettingsRepo(db);
-    this.onWarn = options.onWarn;
+    this.emit = (event) => {
+      try {
+        options.emit?.(event);
+      } catch {
+        // Event sink failures must never roll back or fail already-committed writes.
+      }
+    };
 
     for (const item of options.settings ?? []) {
       this.insertDefault(item);
@@ -85,7 +89,7 @@ export class SettingsStore {
     return structuredClone(this.requireItem(item.key).value as T);
   }
 
-  /** Validates, persists to SQLite, updates the cached item, and emits the changed key. */
+  /** Validates, persists to SQLite, updates the cached item, and emits the updated value. */
   set<T>(item: SettingItem<T>, value: T): T {
     const current = this.requireItem(item.key);
     const parsed = current.schema.safeParse(value);
@@ -102,7 +106,10 @@ export class SettingsStore {
     // Persist before updating memory or emitting so failed SQLite writes leave memory unchanged and notify nobody.
     this.repo.upsert({ key: current.key, valueJson });
     this.settings.set(current.key, { ...current, value: structuredClone(parsed.data) });
-    this.emit([current.key]);
+    this.emit({
+      type: 'settings_changed',
+      changes: { [current.key]: structuredClone(parsed.data) },
+    });
     return structuredClone(parsed.data as T);
   }
 
@@ -135,22 +142,18 @@ export class SettingsStore {
 
     this.repo.upsertMany(prepared.map(({ current, valueJson }) => ({ key: current.key, valueJson })));
 
-    const changedKeys: string[] = [];
-    const seen = new Set<string>();
+    const changes: Record<string, unknown> = {};
     for (const entry of prepared) {
       this.settings.set(entry.current.key, {
         ...entry.current,
         value: structuredClone(entry.value),
       });
-      if (!seen.has(entry.current.key)) {
-        seen.add(entry.current.key);
-        changedKeys.push(entry.current.key);
-      }
+      changes[entry.current.key] = structuredClone(entry.value);
     }
-    this.emit(changedKeys);
+    this.emit({ type: 'settings_changed', changes });
   }
 
-  /** Deletes the user override from SQLite, restores defaultValue in memory, and emits the changed key. */
+  /** Deletes the user override from SQLite, restores defaultValue in memory, and emits the restored value. */
   delete(item: SettingItem<unknown>): void {
     const current = this.requireItem(item.key);
     this.repo.delete(current.key);
@@ -158,15 +161,10 @@ export class SettingsStore {
       ...current,
       value: structuredClone(current.defaultValue),
     });
-    this.emit([current.key]);
-  }
-
-  /** Registers a synchronous change listener invoked after writes commit; listener errors propagate without reverting SQLite. */
-  subscribe(listener: (changedKeys: readonly string[]) => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
+    this.emit({
+      type: 'settings_changed',
+      changes: { [current.key]: structuredClone(current.defaultValue) },
+    });
   }
 
   private insertDefault<T>(item: SettingItem<T>): SettingItem<unknown> {
@@ -201,14 +199,28 @@ export class SettingsStore {
     let raw: unknown;
     try {
       raw = JSON.parse(valueJson) as unknown;
-    } catch {
-      this.warn(current.key, 'corrupted_json');
+    } catch (error) {
+      logging({
+        level: 'warn',
+        target: 'settings',
+        event: 'settings.corrupted_json',
+        message: 'Persisted setting JSON could not be parsed; falling back to default value.',
+        error,
+        body: { key: current.key },
+      });
       return;
     }
 
     const parsed = current.schema.safeParse(raw);
     if (!parsed.success) {
-      this.warn(current.key, 'invalid_value');
+      logging({
+        level: 'warn',
+        target: 'settings',
+        event: 'settings.invalid_value',
+        message: 'Persisted setting value failed schema validation; falling back to default value.',
+        error: parsed.error,
+        body: { key: current.key },
+      });
       return;
     }
 
@@ -216,20 +228,5 @@ export class SettingsStore {
       ...current,
       value: structuredClone(parsed.data),
     });
-  }
-
-  private warn(settingKey: string, reason: SettingWarnReason): void {
-    try {
-      this.onWarn?.(settingKey, reason);
-    } catch {
-      // Warning sink failures must never prevent startup or registration from completing with safe defaults.
-    }
-  }
-
-  private emit(changedKeys: readonly string[]): void {
-    const keys = [...changedKeys];
-    for (const listener of this.listeners) {
-      listener(keys);
-    }
   }
 }

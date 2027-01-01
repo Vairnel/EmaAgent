@@ -1,6 +1,7 @@
 import { createRerank as createRerankClient, type Rerank } from '@ema-agent/rerank';
 import type { Database } from '@ema-agent/storage';
 import { ProviderError } from '../errors.js';
+import type { ProviderEvent, ProviderServiceOptions } from '../events.js';
 import {
   assertValidBaseUrl,
   assertValidProviderId,
@@ -40,10 +41,18 @@ function sortedModels(models: ReadonlyMap<string, RerankModel>): readonly Rerank
 /** Manages rerank providers, manually configured models, live ping validation, and Rerank handle creation. */
 export class RerankProviderService {
   private readonly store: RerankProviderStore;
+  private readonly emit: (event: ProviderEvent) => void;
   private readonly providers = new Map<string, RerankProviderRecord>();
 
-  constructor(db: Database) {
+  constructor(db: Database, options: ProviderServiceOptions = {}) {
     this.store = new RerankProviderStore(db);
+    this.emit = (event) => {
+      try {
+        options.emit?.(event);
+      } catch {
+        // Event sink failures must never roll back or fail already-committed provider changes.
+      }
+    };
   }
 
   /** Hydrates built-in defaults overlaid with SQLite edits and persisted models without writing untouched built-ins. */
@@ -104,6 +113,7 @@ export class RerankProviderService {
 
     this.store.createProvider(provider);
     this.providers.set(provider.id, { provider, models: new Map() });
+    this.emit({ type: 'provider_upserted', modality: 'rerank', provider });
     return provider;
   }
 
@@ -132,6 +142,7 @@ export class RerankProviderService {
 
     this.store.saveProvider(updated, current.auth.type);
     record.provider = updated;
+    this.emit({ type: 'provider_upserted', modality: 'rerank', provider: updated });
     return updated;
   }
 
@@ -141,8 +152,12 @@ export class RerankProviderService {
       throw new ProviderError('provider/builtin_protected', `Built-in rerank provider "${providerId}" cannot be deleted`);
     }
 
-    this.store.deleteProvider(providerId, record.provider.auth.type === 'oauth');
+    const unbound = this.store.deleteProvider(providerId, record.provider.auth.type === 'oauth');
     this.providers.delete(providerId);
+    this.emit({ type: 'provider_deleted', modality: 'rerank', providerId });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
   }
 
   listModels(providerId: string): readonly RerankModel[] {
@@ -173,6 +188,12 @@ export class RerankProviderService {
     this.store.upsertModel(providerId, model);
     record.models.set(model.id, model);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_upserted',
+      modality: 'rerank',
+      providerId,
+      model,
+    });
     return model;
   }
 
@@ -188,9 +209,18 @@ export class RerankProviderService {
       enabled: options.enabled ?? existing.enabled,
     };
 
-    this.store.upsertModel(providerId, updated);
+    const unbound = this.store.upsertModel(providerId, updated);
     record.models.set(updated.id, updated);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_upserted',
+      modality: 'rerank',
+      providerId,
+      model: updated,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return updated;
   }
 
@@ -199,9 +229,19 @@ export class RerankProviderService {
     const existing = this.requireModel(record, modelId);
 
     const updated: RerankModel = { ...existing, enabled };
-    this.store.setModelEnabled(providerId, modelId, enabled);
+    const unbound = this.store.setModelEnabled(providerId, modelId, enabled);
     record.models.set(modelId, updated);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_enabled_changed',
+      modality: 'rerank',
+      providerId,
+      modelId,
+      enabled,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return updated;
   }
 
@@ -209,9 +249,18 @@ export class RerankProviderService {
     const record = this.requireRecord(providerId);
     this.requireModel(record, modelId);
 
-    this.store.deleteModel(providerId, modelId);
+    const unbound = this.store.deleteModel(providerId, modelId);
     record.models.delete(modelId);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_deleted',
+      modality: 'rerank',
+      providerId,
+      modelId,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
   }
 
   /** Sends a minimal rerank request ('ping' against two tiny strings) with a 10-second timeout. */

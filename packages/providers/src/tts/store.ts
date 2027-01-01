@@ -19,6 +19,7 @@ import {
   serializeOptionalJson,
 } from '../serialization.js';
 import type { ProviderAuth } from '../types.js';
+import { findBoundModules } from '../model-bindings.js';
 import { findBuiltinTTSProvider } from './providers/index.js';
 import type { TTSCloudVoice, TTSModel, TTSProvider } from './types.js';
 
@@ -173,28 +174,36 @@ export class TTSProviderStore {
     });
   }
 
-  upsertModel(providerId: string, model: TTSModel): void {
-    this.db.transaction(() => {
+  upsertModel(providerId: string, model: TTSModel): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
       this.modelsRepo.upsert(toNewModelRow(providerId, model));
       if (!model.enabled) {
+        const unbound = findBoundModules(this.bindingsRepo, TTS_BINDING_MODULES, providerId, model.id);
         this.bindingsRepo.deleteByModel(TTS_BINDING_MODULES, providerId, model.id);
+        return unbound;
       }
+      return [];
     });
   }
 
-  setModelEnabled(providerId: string, modelId: string, enabled: boolean): void {
-    this.db.transaction(() => {
+  setModelEnabled(providerId: string, modelId: string, enabled: boolean): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
       this.modelsRepo.setEnabled(providerId, modelId, enabled);
       if (!enabled) {
+        const unbound = findBoundModules(this.bindingsRepo, TTS_BINDING_MODULES, providerId, modelId);
         this.bindingsRepo.deleteByModel(TTS_BINDING_MODULES, providerId, modelId);
+        return unbound;
       }
+      return [];
     });
   }
 
-  deleteModel(providerId: string, modelId: string): void {
-    this.db.transaction(() => {
+  deleteModel(providerId: string, modelId: string): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
+      const unbound = findBoundModules(this.bindingsRepo, TTS_BINDING_MODULES, providerId, modelId);
       this.modelsRepo.delete(providerId, modelId);
       this.bindingsRepo.deleteByModel(TTS_BINDING_MODULES, providerId, modelId);
+      return unbound;
     });
   }
 

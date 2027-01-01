@@ -6,6 +6,7 @@ import {
   isSettingsError,
   SettingsError,
   SettingsStore,
+  type SettingsEvent,
 } from '../src/index.js';
 
 const openDatabases: Database[] = [];
@@ -40,11 +41,13 @@ afterEach(() => {
 });
 
 describe('SettingsStore', () => {
-  it('merges static defaults with SQLite overrides into one map, clones reads, and resets via delete', () => {
+  it('merges static defaults with SQLite overrides into one map, clones reads/events, and resets via delete', () => {
     const db = openProfileDb();
-    const listener = vi.fn();
-    const store = new SettingsStore(db, { settings: [rangeSetting, countSetting] });
-    store.subscribe(listener);
+    const emitted: SettingsEvent[] = [];
+    const store = new SettingsStore(db, {
+      settings: [rangeSetting, countSetting],
+      emit: (event) => emitted.push(event),
+    });
 
     expect(store.list().map((entry) => ({ key: entry.key, value: entry.value }))).toEqual([
       { key: 'test.count', value: 3 },
@@ -63,28 +66,37 @@ describe('SettingsStore', () => {
     savedRange.max = 999;
     expect(store.get(rangeSetting)).toEqual({ min: 20, max: 80 });
     expect(store.find('test.range')?.value).toEqual({ min: 20, max: 80 });
-    expect(listener).toHaveBeenCalledWith(['test.range']);
+    expect(emitted).toEqual([
+      { type: 'settings_changed', changes: { 'test.range': { min: 20, max: 80 } } },
+    ]);
+
+    // Mutating the emitted payload must not corrupt cached memory.
+    (emitted[0]!.changes['test.range'] as { min: number }).min = 999;
+    expect(store.get(rangeSetting)).toEqual({ min: 20, max: 80 });
 
     // A fresh store instance hydrates the persisted value from SQLite (both via constructor and dynamic register).
     const reloaded = new SettingsStore(db);
     reloaded.register(rangeSetting);
     expect(reloaded.get(rangeSetting)).toEqual({ min: 20, max: 80 });
 
-    // Deleting via the item returned by find() (whose value is 20..80) still restores defaultValue (10..100).
+    // Deleting via the item returned by find() (whose value is 20..80) restores defaultValue (10..100) and emits it.
+    emitted.length = 0;
     const found = store.find('test.range')!;
     store.delete(found);
     expect(store.get(rangeSetting)).toEqual({ min: 10, max: 100 });
+    expect(emitted).toEqual([
+      { type: 'settings_changed', changes: { 'test.range': { min: 10, max: 100 } } },
+    ]);
     expect(new SettingsStore(db, { settings: [rangeSetting] }).get(rangeSetting)).toEqual({
       min: 10,
       max: 100,
     });
   });
 
-  it('rejects unregistered/duplicate keys, invalid single or batch values, and failed SQLite writes', () => {
+  it('rejects unregistered/duplicate keys, invalid single or batch values, failed SQLite writes, and isolates emit errors', () => {
     const db = openProfileDb();
-    const listener = vi.fn();
-    const store = new SettingsStore(db, { settings: [countSetting] });
-    store.subscribe(listener);
+    const emit = vi.fn();
+    const store = new SettingsStore(db, { settings: [countSetting], emit });
 
     expect(() => store.get(rangeSetting)).toThrowError(SettingsError);
     try {
@@ -112,7 +124,7 @@ describe('SettingsStore', () => {
       ]),
     ).toThrowError(SettingsError);
     expect(store.get(countSetting)).toBe(3);
-    expect(listener).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
 
     store.setMany([
       { setting: countSetting, value: 7 },
@@ -120,37 +132,42 @@ describe('SettingsStore', () => {
     ]);
     expect(store.get(countSetting)).toBe(7);
     expect(store.get(rangeSetting)).toEqual({ min: 5, max: 50 });
-    expect(listener).toHaveBeenCalledTimes(1);
-    expect(listener).toHaveBeenCalledWith(['test.count', 'test.range']);
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith({
+      type: 'settings_changed',
+      changes: { 'test.count': 7, 'test.range': { min: 5, max: 50 } },
+    });
+
+    // Event sink errors never fail or roll back an already-committed write.
+    const throwingStore = new SettingsStore(db, {
+      settings: [countSetting],
+      emit: () => {
+        throw new Error('sink failed');
+      },
+    });
+    expect(throwingStore.set(countSetting, 11)).toBe(11);
+    expect(throwingStore.get(countSetting)).toBe(11);
 
     // Simulating a SQLite write failure (closed database) must not update memory or emit.
-    listener.mockClear();
+    emit.mockClear();
     db.close();
     expect(() => store.set(countSetting, 99)).toThrow();
     expect(store.get(countSetting)).toBe(7);
-    expect(listener).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
   });
 
-  it('warns once on load and keeps defaults when persisted SQLite rows are corrupted or invalid', () => {
+  it('keeps defaults when persisted SQLite rows are corrupted or invalid', () => {
     const db = openProfileDb();
     const repo = new SettingsRepo(db);
     repo.upsert({ key: 'test.count', valueJson: '{not-valid-json' });
     repo.upsert({ key: 'test.range', valueJson: '{"min":100,"max":10}' });
 
-    const onWarn = vi.fn();
     const store = new SettingsStore(db, {
       settings: [countSetting, rangeSetting],
-      onWarn,
     });
 
-    expect(onWarn).toHaveBeenCalledTimes(2);
-    expect(onWarn).toHaveBeenNthCalledWith(1, 'test.count', 'corrupted_json');
-    expect(onWarn).toHaveBeenNthCalledWith(2, 'test.range', 'invalid_value');
-
-    expect(store.get(countSetting)).toBe(3);
     expect(store.get(countSetting)).toBe(3);
     expect(store.get(rangeSetting)).toEqual({ min: 10, max: 100 });
-    expect(onWarn).toHaveBeenCalledTimes(2);
 
     // Overwriting a previously corrupted key commits normally and updates the cached value.
     store.set(countSetting, 12);

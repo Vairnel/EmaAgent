@@ -1,10 +1,10 @@
 import { readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
+import { logging } from '@ema-agent/logging';
 import {
   PROJECT_SKILL_SOURCES,
   type ProjectSkill,
   type ProjectSkillSource,
-  type SkillWarning,
 } from '../types.js';
 import { parseSkillMarkdown } from './parse.js';
 import { normalizePathKey, SKILL_FILENAME } from './paths.js';
@@ -26,8 +26,6 @@ export interface ScanProjectSkillsOptions {
   readonly folderConcurrency?: number;
   /** Maximum SKILL.md files parsed concurrently; defaults to 16. */
   readonly parseConcurrency?: number;
-  /** Optional warning callback invoked when a project folder is unreadable, truncated, or has invalid SKILL.md. */
-  readonly onWarn?: (warning: SkillWarning) => void;
 }
 
 interface DiscoveredProjectSkillFile {
@@ -76,10 +74,13 @@ export async function scanProjectSkills(
       try {
         await realpath(folderPath);
       } catch (error) {
-        emitWarning(options.onWarn, {
-          kind: 'project_folder_unreadable',
-          folderPath,
+        logging({
+          level: 'warn',
+          target: 'skills',
+          event: 'skills.project_folder_unreadable',
+          message: 'Project folder could not be read during skill scan.',
           error,
+          body: { folderPath },
         });
         return [];
       }
@@ -91,7 +92,6 @@ export async function scanProjectSkills(
             sourceDir,
             maxDepth,
             maxDirsPerSource,
-            options.onWarn,
           );
           return skillFiles.map((filePath) => ({
             filePath,
@@ -104,13 +104,12 @@ export async function scanProjectSkills(
     },
   );
 
-  return parseDiscoveredProjectSkills(perFolder.flat(), parseConcurrency, options.onWarn);
+  return parseDiscoveredProjectSkills(perFolder.flat(), parseConcurrency);
 }
 
 async function parseDiscoveredProjectSkills(
   discovered: readonly DiscoveredProjectSkillFile[],
   parseConcurrency: number,
-  onWarn?: (warning: SkillWarning) => void,
 ): Promise<ProjectSkill[]> {
   const seenCanonicalKeys = new Set<string>();
   const skills = await mapConcurrent(
@@ -135,10 +134,13 @@ async function parseDiscoveredProjectSkills(
         };
         return skill;
       } catch (error) {
-        emitWarning(onWarn, {
-          kind: 'skill_parse_failed',
-          skillPath: filePath,
+        logging({
+          level: 'warn',
+          target: 'skills',
+          event: 'skills.skill_parse_failed',
+          message: 'Project SKILL.md could not be parsed.',
           error,
+          body: { skillPath: filePath },
         });
         return null;
       }
@@ -156,7 +158,6 @@ async function collectProjectSkillFiles(
   sourceDir: string,
   maxDepth: number,
   maxDirsPerSource: number,
-  onWarn?: (warning: SkillWarning) => void,
 ): Promise<string[]> {
   const found: string[] = [];
   const queue: { readonly dirPath: string; readonly depth: number }[] = [
@@ -191,23 +192,13 @@ async function collectProjectSkillFiles(
   }
 
   if (truncated) {
-    emitWarning(onWarn, {
-      kind: 'project_scan_truncated',
-      sourceDir,
-      limit: maxDirsPerSource,
+    logging({
+      level: 'warn',
+      target: 'skills',
+      event: 'skills.project_scan_truncated',
+      message: 'Project skill directory scan stopped at directory limit.',
+      body: { sourceDir, limit: maxDirsPerSource },
     });
   }
   return found;
-}
-
-export function emitWarning(
-  onWarn: ((warning: SkillWarning) => void) | undefined,
-  warning: SkillWarning,
-): void {
-  if (!onWarn) return;
-  try {
-    onWarn(warning);
-  } catch {
-    // Warning sink failures must never abort skill scanning or startup loading.
-  }
 }

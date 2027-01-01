@@ -34,3 +34,9 @@ export function defineSetting<T, const K extends string = string>(
 ): SettingItem<T, K> {
   return { ...item, value: item.defaultValue };
 }
+
+export type SettingsEvent = {
+  readonly type: 'settings_changed';
+  /** Map of changed setting key -> new cloned effective value (defaultValue after delete). */
+  readonly changes: Readonly<Record<string, unknown>>;
+}

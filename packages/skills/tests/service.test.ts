@@ -12,7 +12,7 @@ import {
   SKILL_LISTING_BUDGET_BYTES,
   SkillService,
   type GlobalSkill,
-  type SkillWarning,
+  type SkillEvent,
 } from '../src/index.js';
 
 const tempRoots: string[] = [];
@@ -60,7 +60,7 @@ describe('SkillService and local filesystem contracts', () => {
     const db = openProfileDb();
     const repo = new SkillsRepo(db);
     const rootA = await makeTempDir('ema-skills-root-a-');
-    const warnings: SkillWarning[] = [];
+    const events: SkillEvent[] = [];
 
     await writeSkill(join(rootA, 'aws-ecs'), {
       name: 'aws-ecs',
@@ -84,9 +84,11 @@ describe('SkillService and local filesystem contracts', () => {
 
     const serviceA = new SkillService(db, {
       skillsRoot: rootA,
-      onWarn: (warning) => warnings.push(warning),
+      emit: (event) => events.push(event),
     });
     await serviceA.refreshLocal();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: 'skills_reloaded', scope: 'global' });
 
     const listed = await serviceA.list();
     const globalList = listed.filter((skill): skill is GlobalSkill => skill.scope === 'global');
@@ -96,15 +98,23 @@ describe('SkillService and local filesystem contracts', () => {
     expect(awsSkill.description).toBe('Build for AWS: ECS deployments');
     expect(awsSkill.sizeBytes).toBeGreaterThan(0);
 
-    expect(warnings.some((warning) => warning.kind === 'skill_parse_failed')).toBe(true);
     // Vanished dir row is pruned, while existing broken dir preserves its disabled row.
     expect(repo.get('vanished')).toBeUndefined();
     expect(repo.get('broken')?.enabled).toBe(false);
 
-    // Toggling persists by portable dir_name, updates GlobalSkill.enabled, and survives relocating skillsRoot.
+    // Toggling persists by portable dir_name, updates GlobalSkill.enabled, emits skill_enabled_changed, and survives relocating skillsRoot.
+    events.length = 0;
     serviceA.setEnabled(awsSkill.path, false);
     const updatedAws = await serviceA.getByPath(awsSkill.path);
     expect(updatedAws?.scope === 'global' && updatedAws.enabled).toBe(false);
+    expect(events).toEqual([
+      {
+        type: 'skill_enabled_changed',
+        path: awsSkill.path,
+        dirName: 'aws-ecs',
+        enabled: false,
+      },
+    ]);
 
     const rootB = await makeTempDir('ema-skills-root-b-');
     await writeSkill(join(rootB, 'aws-ecs'), {
@@ -204,8 +214,20 @@ describe('SkillService and local filesystem contracts', () => {
       description: 'Codex project skill',
     });
 
-    const service = new SkillService(db, { skillsRoot: globalRoot });
+    const events: SkillEvent[] = [];
+    const service = new SkillService(db, {
+      skillsRoot: globalRoot,
+      emit: (event) => events.push(event),
+    });
     await service.refreshLocal();
+    events.length = 0;
+    await service.refreshProjectFolders([projectA]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: 'skills_reloaded',
+      scope: 'project',
+      folderPath: projectA,
+    });
 
     // Passing duplicate folder paths deduplicates skills cleanly and caches per single folder.
     const listed = await service.list([projectA, projectB, projectA]);

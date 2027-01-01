@@ -6,6 +6,7 @@ export type {
 } from './types.js';
 export { ProviderError } from './errors.js';
 export type { ProviderErrorCode } from './errors.js';
+export type { ProviderEvent, ProviderServiceOptions } from './events.js';
 
 export type {
   CreateLLMModelOptions,
@@ -31,6 +32,7 @@ export {
 } from './llm/models-dev.js';
 export type { DevModel, DevModelsCache } from './llm/models-dev.js';
 export { LLMProviderService } from './llm/service.js';
+export type { LLMProviderServiceOptions } from './llm/service.js';
 
 export type {
   CreateEmbedModelOptions,

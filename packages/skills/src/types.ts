@@ -52,9 +52,20 @@ export interface ProjectSkill extends SkillBase {
 
 export type Skill = GlobalSkill | ProjectSkill;
 
-/** Structured non-fatal warning delivered to the optional onWarn callback during disk scans. */
-export type SkillWarning =
-  | { readonly kind: 'global_scan_failed'; readonly rootPath: string; readonly error: unknown }
-  | { readonly kind: 'skill_parse_failed'; readonly skillPath: string; readonly error: unknown }
-  | { readonly kind: 'project_folder_unreadable'; readonly folderPath: string; readonly error: unknown }
-  | { readonly kind: 'project_scan_truncated'; readonly sourceDir: string; readonly limit: number };
+/** Incremental skill state events emitted after disk/SQLite writes and memory updates complete. */
+export type SkillEvent =
+  | {
+      readonly type: 'skill_enabled_changed';
+      readonly path: string;
+      readonly dirName: string;
+      readonly enabled: boolean;
+    }
+  | { readonly type: 'skill_installed'; readonly skill: GlobalSkill }
+  | { readonly type: 'skill_deleted'; readonly path: string; readonly dirName: string }
+  | { readonly type: 'skills_reloaded'; readonly scope: 'global'; readonly skills: readonly GlobalSkill[] }
+  | {
+      readonly type: 'skills_reloaded';
+      readonly scope: 'project';
+      readonly folderPath: string;
+      readonly skills: readonly ProjectSkill[];
+    };

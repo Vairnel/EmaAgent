@@ -1,10 +1,10 @@
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { logging } from '@ema-agent/logging';
 import { SkillsRepo, type Database, type SkillRow } from '@ema-agent/storage';
 import { SkillError } from './errors.js';
 import {
   assertSkillDirName,
-  emitWarning,
   GLOBAL_SKILL_SCAN_CONCURRENCY,
   listSkillDirectories,
   listSkillFiles,
@@ -34,8 +34,8 @@ import type {
   ProjectSkill,
   ProjectSkillSource,
   Skill,
+  SkillEvent,
   SkillScope,
-  SkillWarning,
 } from './types.js';
 
 /** UTF-8 byte budget for skill entries injected into the prompt; newlines and omission notice are added separately. */
@@ -46,8 +46,8 @@ export const SKILL_LISTING_ENTRY_MAX_CHARS = 250;
 export interface SkillServiceOptions {
   /** Directory storing global skills as direct child folders (<skillsRoot>/<dirName>/SKILL.md). */
   readonly skillsRoot: string;
-  /** Optional warning callback for unreadable folders, truncated project scans, or invalid SKILL.md files. */
-  readonly onWarn?: (warning: SkillWarning) => void;
+  /** Optional event sink invoked after local skill mutations or rescans commit to disk/SQLite and memory. */
+  readonly emit?: (event: SkillEvent) => void;
   /** Optional pre-configured market service (for tests); defaults to a live SkillMarketService for skillsRoot. */
   readonly market?: SkillMarketService;
 }
@@ -96,7 +96,7 @@ export function renderSkillListing(skills: Iterable<Skill>): string {
 export class SkillService {
   private readonly repo: SkillsRepo;
   private readonly skillsRoot: string;
-  private readonly onWarn?: (warning: SkillWarning) => void;
+  private readonly emit: (event: SkillEvent) => void;
   private readonly market: SkillMarketService;
   /** Scanned global skills merged with SQLite enabled/marketSource, keyed by normalizePathKey(skill.path). */
   private readonly globalSkills = new Map<string, GlobalSkill>();
@@ -108,7 +108,13 @@ export class SkillService {
   constructor(db: Database, options: SkillServiceOptions) {
     this.repo = new SkillsRepo(db);
     this.skillsRoot = options.skillsRoot;
-    this.onWarn = options.onWarn;
+    this.emit = (event) => {
+      try {
+        options.emit?.(event);
+      } catch {
+        // Event sink failures must never roll back or fail committed skill changes.
+      }
+    };
     this.market = options.market ?? new SkillMarketService({ skillsRoot: options.skillsRoot });
   }
 
@@ -137,8 +143,14 @@ export class SkillService {
 
     await Promise.all(
       [...uniqueFolders.entries()].map(async ([key, folderPath]) => {
-        const scanned = await scanProjectSkills([folderPath], { onWarn: this.onWarn });
+        const scanned = await scanProjectSkills([folderPath]);
         this.projectSkillsByFolder.set(key, scanned);
+        this.emit({
+          type: 'skills_reloaded',
+          scope: 'project',
+          folderPath,
+          skills: [...scanned],
+        });
       }),
     );
   }
@@ -184,6 +196,12 @@ export class SkillService {
     };
     this.repo.upsert(row);
     this.globalSkills.set(key, { ...skill, enabled });
+    this.emit({
+      type: 'skill_enabled_changed',
+      path: skill.path,
+      dirName: skill.dirName,
+      enabled,
+    });
   }
 
   /**
@@ -260,6 +278,7 @@ export class SkillService {
 
     const skill: GlobalSkill = enabled === installed.enabled ? installed : { ...installed, enabled };
     this.globalSkills.set(normalizePathKey(skill.path), skill);
+    this.emit({ type: 'skill_installed', skill });
     return skill;
   }
 
@@ -301,6 +320,11 @@ export class SkillService {
     await rm(targetDir, { recursive: true, force: true });
     this.repo.delete(globalSkill.dirName);
     this.globalSkills.delete(key);
+    this.emit({
+      type: 'skill_deleted',
+      path: globalSkill.path,
+      dirName: globalSkill.dirName,
+    });
   }
 
   /** Reads the raw SKILL.md contents of a known global or project skill. */
@@ -348,10 +372,13 @@ export class SkillService {
       await mkdir(this.skillsRoot, { recursive: true });
       directories = await listSkillDirectories(this.skillsRoot);
     } catch (error) {
-      emitWarning(this.onWarn, {
-        kind: 'global_scan_failed',
-        rootPath: this.skillsRoot,
+      logging({
+        level: 'warn',
+        target: 'skills',
+        event: 'skills.global_scan_failed',
+        message: 'Failed to scan global skills root directory.',
         error,
+        body: { rootPath: this.skillsRoot },
       });
       return;
     }
@@ -385,10 +412,13 @@ export class SkillService {
           };
           return skill;
         } catch (error) {
-          emitWarning(this.onWarn, {
-            kind: 'skill_parse_failed',
-            skillPath: join(dirPath, SKILL_FILENAME),
+          logging({
+            level: 'warn',
+            target: 'skills',
+            event: 'skills.skill_parse_failed',
+            message: 'Global SKILL.md could not be parsed.',
             error,
+            body: { skillPath: join(dirPath, SKILL_FILENAME) },
           });
           return null;
         }
@@ -408,6 +438,11 @@ export class SkillService {
         this.globalSkills.set(normalizePathKey(skill.path), skill);
       }
     }
+    this.emit({
+      type: 'skills_reloaded',
+      scope: 'global',
+      skills: [...this.globalSkills.values()],
+    });
   }
 
   private async collectProjectSkills(folderPaths: readonly string[]): Promise<ProjectSkill[]> {
@@ -426,7 +461,7 @@ export class SkillService {
     if (missingFolders.length > 0) {
       await Promise.all(
         missingFolders.map(async ({ key, folderPath }) => {
-          const scanned = await scanProjectSkills([folderPath], { onWarn: this.onWarn });
+          const scanned = await scanProjectSkills([folderPath]);
           this.projectSkillsByFolder.set(key, scanned);
         }),
       );

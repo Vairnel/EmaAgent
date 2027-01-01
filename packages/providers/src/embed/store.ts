@@ -19,6 +19,7 @@ import {
   serializeOptionalJson,
 } from '../serialization.js';
 import type { ProviderAuth } from '../types.js';
+import { findBoundModules } from '../model-bindings.js';
 import { isBuiltinEmbedProvider, resolveEmbedProviderTemplate } from './providers/index.js';
 import type { EmbedModel, EmbedProvider } from './types.js';
 
@@ -164,39 +165,49 @@ export class EmbedProviderStore {
     });
   }
 
-  deleteProvider(providerId: string, hadOAuth: boolean): void {
-    this.db.transaction(() => {
+  deleteProvider(providerId: string, hadOAuth: boolean): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
+      const unbound = findBoundModules(this.bindingsRepo, EMBED_BINDING_MODULES, providerId);
       this.bindingsRepo.deleteByProvider(EMBED_BINDING_MODULES, providerId);
       this.modelsRepo.deleteByProvider(providerId);
       if (hadOAuth) {
         this.oauthRepo.delete(providerId);
       }
       this.providersRepo.delete(providerId);
+      return unbound;
     });
   }
 
-  upsertModel(providerId: string, model: EmbedModel): void {
-    this.db.transaction(() => {
+  upsertModel(providerId: string, model: EmbedModel): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
       this.modelsRepo.upsert(toNewModelRow(providerId, model));
       if (!model.enabled) {
+        const unbound = findBoundModules(this.bindingsRepo, EMBED_BINDING_MODULES, providerId, model.id);
         this.bindingsRepo.deleteByModel(EMBED_BINDING_MODULES, providerId, model.id);
+        return unbound;
       }
+      return [];
     });
   }
 
-  setModelEnabled(providerId: string, modelId: string, enabled: boolean): void {
-    this.db.transaction(() => {
+  setModelEnabled(providerId: string, modelId: string, enabled: boolean): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
       this.modelsRepo.setEnabled(providerId, modelId, enabled);
       if (!enabled) {
+        const unbound = findBoundModules(this.bindingsRepo, EMBED_BINDING_MODULES, providerId, modelId);
         this.bindingsRepo.deleteByModel(EMBED_BINDING_MODULES, providerId, modelId);
+        return unbound;
       }
+      return [];
     });
   }
 
-  deleteModel(providerId: string, modelId: string): void {
-    this.db.transaction(() => {
+  deleteModel(providerId: string, modelId: string): ModelBindingModuleColumn[] {
+    return this.db.transaction(() => {
+      const unbound = findBoundModules(this.bindingsRepo, EMBED_BINDING_MODULES, providerId, modelId);
       this.modelsRepo.delete(providerId, modelId);
       this.bindingsRepo.deleteByModel(EMBED_BINDING_MODULES, providerId, modelId);
+      return unbound;
     });
   }
 

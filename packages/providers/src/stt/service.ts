@@ -1,6 +1,7 @@
 import { createSTT as createSTTClient, type STT } from '@ema-agent/stt';
 import type { Database } from '@ema-agent/storage';
 import { ProviderError } from '../errors.js';
+import type { ProviderEvent, ProviderServiceOptions } from '../events.js';
 import type { ProviderValidationResult } from '../types.js';
 import {
   assertValidBaseUrl,
@@ -69,10 +70,18 @@ function sortedModels(models: ReadonlyMap<string, STTModel>): readonly STTModel[
 /** Manages STT providers, manually configured models, live WAV probe validation, and STT handle creation. */
 export class STTProviderService {
   private readonly store: STTProviderStore;
+  private readonly emit: (event: ProviderEvent) => void;
   private readonly providers = new Map<string, STTProviderRecord>();
 
-  constructor(db: Database) {
+  constructor(db: Database, options: ProviderServiceOptions = {}) {
     this.store = new STTProviderStore(db);
+    this.emit = (event) => {
+      try {
+        options.emit?.(event);
+      } catch {
+        // Event sink failures must never roll back or fail already-committed provider changes.
+      }
+    };
   }
 
   /** Hydrates built-in defaults overlaid with SQLite edits and persisted models without writing untouched built-ins. */
@@ -133,6 +142,7 @@ export class STTProviderService {
 
     this.store.createProvider(provider);
     this.providers.set(provider.id, { provider, models: new Map() });
+    this.emit({ type: 'provider_upserted', modality: 'stt', provider });
     return provider;
   }
 
@@ -161,6 +171,7 @@ export class STTProviderService {
 
     this.store.updateProvider(updated);
     record.provider = updated;
+    this.emit({ type: 'provider_upserted', modality: 'stt', provider: updated });
     return updated;
   }
 
@@ -170,8 +181,12 @@ export class STTProviderService {
       throw new ProviderError('provider/builtin_protected', `Built-in provider "${providerId}" cannot be deleted`);
     }
 
-    this.store.deleteProvider(providerId);
+    const unbound = this.store.deleteProvider(providerId);
     this.providers.delete(providerId);
+    this.emit({ type: 'provider_deleted', modality: 'stt', providerId });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
   }
 
   listModels(providerId: string): readonly STTModel[] {
@@ -202,6 +217,12 @@ export class STTProviderService {
     this.store.upsertModel(providerId, model);
     record.models.set(model.id, model);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_upserted',
+      modality: 'stt',
+      providerId,
+      model,
+    });
     return model;
   }
 
@@ -217,9 +238,18 @@ export class STTProviderService {
       enabled: options.enabled ?? existing.enabled,
     };
 
-    this.store.upsertModel(providerId, updated);
+    const unbound = this.store.upsertModel(providerId, updated);
     record.models.set(updated.id, updated);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_upserted',
+      modality: 'stt',
+      providerId,
+      model: updated,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return updated;
   }
 
@@ -228,9 +258,19 @@ export class STTProviderService {
     const existing = this.requireModel(record, modelId);
 
     const updated: STTModel = { ...existing, enabled };
-    this.store.setModelEnabled(providerId, modelId, enabled);
+    const unbound = this.store.setModelEnabled(providerId, modelId, enabled);
     record.models.set(modelId, updated);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_enabled_changed',
+      modality: 'stt',
+      providerId,
+      modelId,
+      enabled,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return updated;
   }
 
@@ -238,9 +278,18 @@ export class STTProviderService {
     const record = this.requireRecord(providerId);
     this.requireModel(record, modelId);
 
-    this.store.deleteModel(providerId, modelId);
+    const unbound = this.store.deleteModel(providerId, modelId);
     record.models.delete(modelId);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_deleted',
+      modality: 'stt',
+      providerId,
+      modelId,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
   }
 
   /**

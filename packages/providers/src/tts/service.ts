@@ -7,6 +7,7 @@ import {
 } from '@ema-agent/tts';
 import type { Database } from '@ema-agent/storage';
 import { ProviderError } from '../errors.js';
+import type { ProviderEvent, ProviderServiceOptions } from '../events.js';
 import type { ProviderValidationResult } from '../types.js';
 import {
   assertValidBaseUrl,
@@ -112,6 +113,7 @@ function awaitWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<
  */
 export class TTSProviderService {
   private readonly store: TTSProviderStore;
+  private readonly emit: (event: ProviderEvent) => void;
   private readonly providers = new Map<string, TTSProviderRecord>();
   /**
    * Single-flight map of active cloud voice uploads keyed by (providerId, characterName, modelId).
@@ -119,8 +121,15 @@ export class TTSProviderService {
    */
   private readonly pendingVoiceUploads = new Map<string, Promise<TTSCloudVoice>>();
 
-  constructor(db: Database) {
+  constructor(db: Database, options: ProviderServiceOptions = {}) {
     this.store = new TTSProviderStore(db);
+    this.emit = (event) => {
+      try {
+        options.emit?.(event);
+      } catch {
+        // Event sink failures must never roll back or fail already-committed provider changes.
+      }
+    };
   }
 
   /** Hydrates built-in TTS defaults overlaid with SQLite edits, models, and voices without writing untouched built-ins. */
@@ -183,6 +192,7 @@ export class TTSProviderService {
 
     this.store.updateProvider(updated);
     record.provider = updated;
+    this.emit({ type: 'provider_upserted', modality: 'tts', provider: updated });
     return updated;
   }
 
@@ -211,6 +221,12 @@ export class TTSProviderService {
     this.store.upsertModel(providerId, model);
     record.models.set(model.id, model);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_upserted',
+      modality: 'tts',
+      providerId,
+      model,
+    });
     return model;
   }
 
@@ -226,9 +242,18 @@ export class TTSProviderService {
       enabled: options.enabled ?? existing.enabled,
     };
 
-    this.store.upsertModel(providerId, updated);
+    const unbound = this.store.upsertModel(providerId, updated);
     record.models.set(updated.id, updated);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_upserted',
+      modality: 'tts',
+      providerId,
+      model: updated,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return updated;
   }
 
@@ -237,9 +262,19 @@ export class TTSProviderService {
     const existing = this.requireModel(record, modelId);
 
     const updated: TTSModel = { ...existing, enabled };
-    this.store.setModelEnabled(providerId, modelId, enabled);
+    const unbound = this.store.setModelEnabled(providerId, modelId, enabled);
     record.models.set(modelId, updated);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_enabled_changed',
+      modality: 'tts',
+      providerId,
+      modelId,
+      enabled,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
     return updated;
   }
 
@@ -251,9 +286,18 @@ export class TTSProviderService {
     const record = this.requireRecord(providerId);
     this.requireModel(record, modelId);
 
-    this.store.deleteModel(providerId, modelId);
+    const unbound = this.store.deleteModel(providerId, modelId);
     record.models.delete(modelId);
     this.syncProviderModels(record);
+    this.emit({
+      type: 'provider_model_deleted',
+      modality: 'tts',
+      providerId,
+      modelId,
+    });
+    for (const module of unbound) {
+      this.emit({ type: 'model_binding_deleted', module });
+    }
   }
 
   /** Lists all persisted cloud voice bindings (manual and auto) for one character across all TTS providers. */
@@ -296,6 +340,7 @@ export class TTSProviderService {
 
     this.store.upsertVoice(saved);
     record.voices.set(ttsVoiceKey(normalizedCharacter, normalizedModelId), saved);
+    this.emit({ type: 'tts_voice_upserted', voice: saved });
     return saved;
   }
 
@@ -337,6 +382,12 @@ export class TTSProviderService {
 
     this.store.deleteVoice(characterName, record.provider.id, modelId);
     record.voices.delete(key);
+    this.emit({
+      type: 'tts_voice_deleted',
+      characterName,
+      providerId: record.provider.id,
+      modelId,
+    });
     return { deletedLocal: true, remoteStatus };
   }
 
@@ -352,6 +403,12 @@ export class TTSProviderService {
           record.voices.delete(key);
         }
       }
+    }
+    if (deleted > 0) {
+      this.emit({
+        type: 'tts_voices_cleared',
+        characterName: normalizedCharacter,
+      });
     }
     return deleted;
   }
@@ -372,6 +429,12 @@ export class TTSProviderService {
 
     this.store.deleteVoice(normalizedCharacter, record.provider.id, normalizedModelId);
     record.voices.delete(key);
+    this.emit({
+      type: 'tts_voice_deleted',
+      characterName: normalizedCharacter,
+      providerId: record.provider.id,
+      modelId: normalizedModelId,
+    });
     return true;
   }
 
@@ -433,6 +496,7 @@ export class TTSProviderService {
           };
           this.store.upsertVoice(saved);
           record.voices.set(voiceKey, saved);
+          this.emit({ type: 'tts_voice_upserted', voice: saved });
           return saved;
         })
         .finally(() => {
@@ -486,6 +550,7 @@ export class TTSProviderService {
     };
     this.store.upsertVoice(saved);
     record.voices.set(voiceKey, saved);
+    this.emit({ type: 'tts_voice_upserted', voice: saved });
 
     if (previousVoiceId && previousVoiceId !== voiceId && record.provider.deleteVoice) {
       try {
