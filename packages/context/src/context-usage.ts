@@ -1,5 +1,4 @@
-import type { LLMTokenUsage, LLMTool, Message } from '@ema-agent/llm';
-import { estimateMessagesTokens } from '@ema-agent/token';
+import { estimateRequestTokens, type LLMTokenUsage, type LLMTool, type Message } from '@ema-agent/llm';
 
 export interface ContextUsageEstimate {
   readonly contextWindow: number;
@@ -22,7 +21,7 @@ export function estimateContextUsage(input: {
 }): ContextUsageEstimate {
   return {
     contextWindow: input.contextWindow,
-    estimatedInputTokens: estimateMessagesTokens(input.messages, input.tools),
+    estimatedInputTokens: estimateRequestTokens({ messages: input.messages, tools: input.tools }),
   };
 }
 
@@ -51,7 +50,7 @@ export function appendEstimatedContextMessages(
   current: ContextUsage,
   messages: readonly Message[],
 ): ContextUsage {
-  const addedTokens = estimateMessagesTokens(messages);
+  const addedTokens = estimateRequestTokens({ messages });
   if (addedTokens === 0) return current;
   return {
     ...current,

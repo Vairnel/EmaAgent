@@ -24,8 +24,7 @@
   "dependencies": {
     "@ema-agent/git": "workspace:*",
     "@ema-agent/llm": "workspace:*",
-    "@ema-agent/storage": "workspace:*",
-    "@ema-agent/token": "workspace:*"
+    "@ema-agent/storage": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

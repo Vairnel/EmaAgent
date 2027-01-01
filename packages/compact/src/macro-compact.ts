@@ -8,7 +8,7 @@ import type {
 } from '@ema-agent/llm';
 import { llmProviderErrorCode } from '@ema-agent/llm';
 import type { UsageRecorder } from '@ema-agent/usage';
-import { estimateMessagesTokens } from '@ema-agent/token';
+import { estimateRequestTokens } from '@ema-agent/llm';
 import { compactTokenLimit, createSummaryMessage, fitCompactMessages } from './budget.js';
 import { buildCompactPrompt, extractCompactSummary } from './compact-prompt.js';
 import type { CompactSettings } from './settings.js';
@@ -52,12 +52,12 @@ export type MacroCompactResult =
 export async function runMacroCompact(args: MacroCompactArgs): Promise<MacroCompactResult> {
   const tokenLimit = compactTokenLimit(args.modelContextWindow, args.settings);
   // 完整请求的估算扣掉工作消息后, 剩余成本在替换历史前后都不变.
-  const fixedRequestTokens = args.estimatedInputTokens - estimateMessagesTokens([...args.messages]);
+  const fixedRequestTokens = args.estimatedInputTokens - estimateRequestTokens({ messages: [...args.messages] });
   const suffix = buildSuffixTokens(args.messages);
   const pairs = collectToolPairs(args.messages);
-  const summaryEnvelopeTokens = estimateMessagesTokens([
-    createSummaryMessage(''),
-  ]);
+  const summaryEnvelopeTokens = estimateRequestTokens({
+    messages: [createSummaryMessage('')],
+  });
 
   // retainStart 左边全部进入摘要, 右边保留原文. 比例只给初始切点,
   // Tool 配对和最终请求预算可以把切点继续移到右边, 但不会丢弃左边的消息.
@@ -91,7 +91,7 @@ export async function runMacroCompact(args: MacroCompactArgs): Promise<MacroComp
     role: 'user',
     content: buildCompactPrompt(),
   };
-  const toolsTokens = estimateMessagesTokens([], args.tools);
+  const toolsTokens = estimateRequestTokens({ messages: [], tools: args.tools });
 
   // cursor 指向下一条尚未总结的消息. 每段请求都带上上一段摘要,
   // 因此分段间靠摘要传递事实, 不把已经处理的原文重复发送给模型.
@@ -114,7 +114,7 @@ export async function runMacroCompact(args: MacroCompactArgs): Promise<MacroComp
         instruction,
       ];
       const chunkInputBudget = Math.floor(
-        (tokenLimit - estimateMessagesTokens(fixedInput) - toolsTokens) * chunkInputScale,
+        (tokenLimit - estimateRequestTokens({ messages: fixedInput }) - toolsTokens) * chunkInputScale,
       );
       // 只缩小当前分段的 end. cursor 直到本段成功才前进, 重试不会跳过消息.
       const end = findChunkEnd(suffix, pairs, cursor, retainStart, chunkInputBudget);
@@ -134,7 +134,7 @@ export async function runMacroCompact(args: MacroCompactArgs): Promise<MacroComp
         instruction,
       ];
       const remainingOutputTokens = args.modelContextWindow
-        - estimateMessagesTokens(requestMessages)
+        - estimateRequestTokens({ messages: requestMessages })
         - toolsTokens;
       // 输出只受模型硬上限, 当前请求剩余窗口和最终摘要容量约束.
       const maxOutputTokens = Math.floor(Math.min(
@@ -260,7 +260,7 @@ export async function runMacroCompact(args: MacroCompactArgs): Promise<MacroComp
 function buildSuffixTokens(messages: readonly Message[]): number[] {
   const suffix = new Array<number>(messages.length + 1).fill(0);
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    suffix[index] = suffix[index + 1]! + estimateMessagesTokens([messages[index]!]);
+    suffix[index] = suffix[index + 1]! + estimateRequestTokens({ messages: [messages[index]!] });
   }
   return suffix;
 }

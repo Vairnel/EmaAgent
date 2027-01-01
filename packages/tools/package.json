@@ -47,7 +47,6 @@
     "@ema-agent/settings": "workspace:*",
     "@ema-agent/skills": "workspace:*",
     "@ema-agent/tasks": "workspace:*",
-    "@ema-agent/token": "workspace:*",
     "lru-cache": "^10.4.3",
     "zod": "^4.4.3"
   },

@@ -60,6 +60,12 @@ export type {
   UserBlock,
 } from './types.js';
 export {
+  estimateRequestTokens,
+  estimateTextTokens,
+} from './estimate.js';
+export type { EstimateRequestTokensInput } from './estimate.js';
+
+export {
   createLLMTokenUsage,
   hasLLMTokenUsage,
   mergeLLMTokenUsage,

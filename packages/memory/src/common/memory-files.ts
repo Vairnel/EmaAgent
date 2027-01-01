@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { estimateTextTokens } from '@ema-agent/token';
+import { estimateTextTokens } from '@ema-agent/llm';
 
 export const DEFAULT_SEARCH_MAX_RESULTS = 200;
 export const MAX_SEARCH_RESULTS = 200;

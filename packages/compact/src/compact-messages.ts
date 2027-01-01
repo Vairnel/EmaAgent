@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CompleteLLM, Message } from '@ema-agent/llm';
-import { estimateMessagesTokens } from '@ema-agent/token';
+import { estimateRequestTokens } from '@ema-agent/llm';
 import { compactTokenLimit } from './budget.js';
 import { runMacroCompact } from './macro-compact.js';
 import { microCompact } from './micro-compact.js';
@@ -42,9 +42,9 @@ async function compactMessages(args: {
   const startedAt = Date.now();
   const messages = [...request.messages];
   const unchanged = (): CompactResult => ({ kind: 'unchanged', messages });
-  const fixedRequestTokens = request.estimatedInputTokens - estimateMessagesTokens(messages);
+  const fixedRequestTokens = request.estimatedInputTokens - estimateRequestTokens({ messages });
   const estimate = (candidate: readonly Message[]): number =>
-    fixedRequestTokens + estimateMessagesTokens([...candidate]);
+    fixedRequestTokens + estimateRequestTokens({ messages: [...candidate] });
   const beforeTokens = request.estimatedInputTokens;
 
   if (messages.length === 0) return unchanged();
@@ -208,7 +208,7 @@ function validateRequest(request: CompactRequest): void {
   if (!Number.isFinite(request.contextWindow) || request.contextWindow <= 0) {
     throw new RangeError('contextWindow 必须是正有限数值');
   }
-  if (request.estimatedInputTokens < estimateMessagesTokens([...request.messages])) {
+  if (request.estimatedInputTokens < estimateRequestTokens({ messages: [...request.messages] })) {
     throw new RangeError('estimatedInputTokens 不得小于 messages 本身的估算');
   }
   if (request.messages.some((message) => message.role === 'system')) {

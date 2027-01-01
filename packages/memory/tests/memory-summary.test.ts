@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { estimateTextTokens } from '@ema-agent/token';
+import { estimateTextTokens } from '@ema-agent/llm';
 import { describe, expect, it } from 'vitest';
 import {
   readMemorySummary,

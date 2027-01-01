@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs';
-import { estimateTextTokens } from '@ema-agent/token';
+import { estimateTextTokens } from '@ema-agent/llm';
 
 const TRUNCATION_MARKER =
   '\n\n<!-- [记忆摘要已截断, 请按需查询正式 Memory 文件] -->\n';

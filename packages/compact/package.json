@@ -27,7 +27,6 @@
   "dependencies": {
     "@ema-agent/llm": "workspace:*",
     "@ema-agent/settings": "workspace:*",
-    "@ema-agent/token": "workspace:*",
     "@ema-agent/usage": "workspace:*",
     "zod": "^4"
   },

@@ -7,7 +7,7 @@ import {
   type Scratchpad,
   type ToolUseContext,
 } from '@ema-agent/tools';
-import { estimateTextTokens } from '@ema-agent/token';
+import { estimateTextTokens } from '@ema-agent/llm';
 import { BuiltinTools } from '../../builtin-tool-identity.js';
 import {
   clearScratchpad,

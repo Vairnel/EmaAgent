@@ -1,5 +1,4 @@
-import type { Message } from '@ema-agent/llm';
-import { estimateMessagesTokens } from '@ema-agent/token';
+import { estimateRequestTokens, type Message } from '@ema-agent/llm';
 import type { CompactSettings } from './settings.js';
 
 /**
@@ -26,7 +25,7 @@ export function fitCompactMessages(args: {
   readonly fixedRequestTokens: number;
 }): FittedCompactMessages | null {
   const messages = [createSummaryMessage(args.summary), ...args.tail];
-  const afterTokens = args.fixedRequestTokens + estimateMessagesTokens(messages);
+  const afterTokens = args.fixedRequestTokens + estimateRequestTokens({ messages });
   if (afterTokens > args.tokenLimit) return null;
   return { messages, summary: args.summary, afterTokens };
 }

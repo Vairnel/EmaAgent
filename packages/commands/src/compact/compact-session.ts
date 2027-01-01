@@ -29,7 +29,7 @@ import {
 } from '@ema-agent/session';
 import type { SettingsStore } from '@ema-agent/settings';
 import { renderSkillListing, type SkillDescriptor } from '@ema-agent/skills';
-import { estimateMessagesTokens } from '@ema-agent/token';
+import { estimateRequestTokens } from '@ema-agent/llm';
 import {
   createTurnHistoryResolver,
   resolveSkillPool,
@@ -144,7 +144,7 @@ export async function compactSession(
     );
     // 手动下限只量可压缩的历史本身(System Prompt 是每次请求的固定开销),且先于
     // Prompt 装配判定--会被直接拒绝的命令不该支付 Skill/Memory 的读取.
-    const historyTokens = estimateMessagesTokens([...history]);
+    const historyTokens = estimateRequestTokens({ messages: [...history] });
     const manualMinimum = Math.floor(
       providerModel.contextWindow * deps.settings.get(compactManualMinRatioSetting),
     );
@@ -172,7 +172,7 @@ export async function compactSession(
       providerId,
       modelId,
     );
-    const estimatedInputTokens = estimateMessagesTokens([...systemMessages, ...history]);
+    const estimatedInputTokens = estimateRequestTokens({ messages: [...systemMessages, ...history] });
 
     const connection = deps.providers.resolveConnection(providerId, 'llm');
     const completeLLM = deps.createLLMCompletion(connection, modelId);

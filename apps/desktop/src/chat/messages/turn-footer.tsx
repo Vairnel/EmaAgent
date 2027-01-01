@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type JSX } from 'react';
 import { IconButton } from '@ema-agent/ui';
 import type { AssistantBlock, LLMTokenUsage } from '@ema-agent/llm';
 import type { SessionMessage } from '@ema-agent/session';
-import { estimateTextTokens } from '@ema-agent/token';
+import { estimateTextTokens } from '@ema-agent/llm';
 import type { SessionMessagePage } from '../../api/sessions.js';
 import { showToast } from '../../lib/notifications/toast.js';
 import { useMainNavigationStore } from '../../layout/navigation.js';

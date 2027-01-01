@@ -31,7 +31,6 @@
     "@ema-agent/llm": "workspace:*",
     "@ema-agent/prompts": "workspace:*",
     "@ema-agent/session": "workspace:*",
-    "@ema-agent/token": "workspace:*",
     "@ema-agent/tools": "workspace:*",
     "zod": "^4.4.3"
   },
